@@ -12,12 +12,10 @@
 use crate::Modulus;
 use crate::basic::{add_to, bits, multiply_in_place, shift_left, trim, trim_list};
 use crate::divide::divide;
-use crate::multiply::{TRANSFORM, multiply, square};
+use crate::multiply::{multiply, square};
+use crate::switch::{READ, TRANSFORM, WRITE};
 use plimsoll_base::{Error, Limits, Memory, Result};
 
-/// So many chunks are written or read one after the other.
-const SHORT_WRITE: usize = 100;
-const SHORT_READ: usize = 24;
 /// A fraction has so many digits more than chunks.
 const GUARD: usize = 2;
 /// How many units of its last digit a fraction can lose on the way. Each chunk costs one unit at most, and so does each
@@ -279,7 +277,7 @@ pub fn fraction_places(
     limits: &Limits,
 ) -> Result<Option<Places>> {
     let chunk = Chunk::new(base);
-    let powers = chunk.powers(x.len() - GUARD, SHORT_WRITE, limits)?;
+    let powers = chunk.powers(x.len() - GUARD, WRITE, limits)?;
     let mut error = u128::from(error) + u128::from(LOSS);
     let mut places = vec![0; count];
     let (whole, last) = places.split_at_mut(count - count % chunk.places);
@@ -308,7 +306,7 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     }
     // Enough chunks for x, and as many as the next power has.
     let chunks = bits(x).div_ceil(chunk.value.ilog2() as usize);
-    let powers = chunk.powers(chunks, SHORT_WRITE, limits)?;
+    let powers = chunk.powers(chunks, WRITE, limits)?;
     let all = chunk.next_power(powers.last(), chunks, limits)?;
     // The fraction (x + 1/2) / all. Its places are those of x, and the 1/2 that is left at the end shows that nothing
     // could go wrong. It is the same as (2 * x + 1) / (2 * all).
@@ -346,7 +344,7 @@ pub fn from_radix(text: &[u8], base: u8, limits: &Limits) -> Result<Vec<u64>> {
         return Ok(x);
     }
     let chunks: Vec<u64> = text.rchunks(chunk.places).map(|part| chunk.read_chunk(part)).collect();
-    let powers = chunk.powers(chunks.len(), SHORT_READ, limits)?;
+    let powers = chunk.powers(chunks.len(), READ, limits)?;
     let mut x = chunk.read(&chunks, &powers, limits)?;
     trim_list(&mut x);
     Ok(x)

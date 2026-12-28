@@ -13,16 +13,10 @@ use crate::basic::{
 };
 use crate::fixed::divide_pair;
 use crate::multiply::multiply;
+use crate::switch::{DIVISION, NEWTON, SHORT_DIVISION};
 use crate::{Modulus, subtract_multiple};
 use plimsoll_base::{Limits, Memory, Result};
 use std::cmp::Ordering;
-
-/// Quotients and divisors with fewer digits are done digit by digit.
-const RECURSION: usize = 48;
-/// The same if only the upper digits of the products are used.
-const SHORT_RECURSION: usize = 100;
-/// From this many digits on, products with an inverse are faster.
-const NEWTON: usize = 1500;
 
 /// Divides by one digit, which is not 0. `quotient` is as long as `a`, and the remainder comes back.
 ///
@@ -204,7 +198,7 @@ fn divide_normal(
     limits: &Limits,
 ) -> Result<()> {
     let half = quotient.len() / 2;
-    if quotient.len() < RECURSION || divisor.len() < half + 2 {
+    if quotient.len() < DIVISION || divisor.len() < half + 2 {
         divide_by_digits(quotient, rest, divisor, top);
         return Ok(());
     }
@@ -394,7 +388,7 @@ fn quotient_part(
     limits: &Limits,
 ) -> Result<()> {
     let n = quotient.len();
-    if n < SHORT_RECURSION {
+    if n < SHORT_DIVISION {
         quotient_by_digits(quotient, rest, divisor, top);
         return Ok(());
     }

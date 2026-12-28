@@ -14,6 +14,7 @@ use crate::basic::{
 use crate::divide::{divide_normalized, quotient_high};
 use crate::fixed::root_of_pair;
 use crate::multiply::{multiply, square};
+use crate::switch::ROOT_NEWTON;
 use plimsoll_base::{Limits, Result};
 
 /// The square root of `a`, rounded down, for an `a` of an even number of digits, one of whose two highest
@@ -117,9 +118,6 @@ pub fn root_high(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<()>
     Ok(())
 }
 
-/// From this many digits on, Newton's method finds reciprocals of roots faster than a root and a division.
-const NEWTON: usize = 200;
-
 /// `1 / 2r` for the root r of `a`, where both have their point before the first digit, and `a` is from 1/4 to 1.
 /// `a` has two digits more than twice as many as `out`, and is used up. As in [`quotient_high`], **the true result
 /// is larger than `out` - 1 and smaller than `out` + 2.** If it is 1, `out` is the largest number below.
@@ -132,7 +130,7 @@ const NEWTON: usize = 200;
 /// ```
 pub fn inverse_root_high(out: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<()> {
     let n = out.len();
-    if n >= NEWTON {
+    if n >= ROOT_NEWTON {
         return newton_step(out, a, limits);
     }
     let mut root = limits.zeros(n + 1)?;

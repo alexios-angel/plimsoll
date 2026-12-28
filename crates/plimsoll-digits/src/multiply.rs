@@ -8,17 +8,8 @@ use crate::basic::{
     add, add_to, difference, multiply_digit, shift_left_in, shift_right, subtract_from,
 };
 use crate::convolution::multiply_digits;
+use crate::switch::{KARATSUBA, SQUARE_KARATSUBA, SQUARE_TOOM, SQUARE_TRANSFORM, TOOM, TRANSFORM};
 use plimsoll_base::{Limits, Result};
-
-/// From this many digits on, three products of half the length are faster than one digit by digit.
-const KARATSUBA: usize = 44;
-const SQUARE_KARATSUBA: usize = 64;
-/// From this many digits on, five products of a third of the length are faster still.
-const TOOM: usize = 160;
-const SQUARE_TOOM: usize = 280;
-/// From this many digits on, the transform is faster.
-pub(crate) const TRANSFORM: usize = 1800;
-pub(crate) const SQUARE_TRANSFORM: usize = 1800;
 
 /// `a * b` into `out`, which has room for the digits of both.
 pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Result<()> {

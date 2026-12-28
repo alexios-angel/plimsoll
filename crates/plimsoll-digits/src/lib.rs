@@ -17,6 +17,7 @@ mod root;
 mod rows_x86;
 #[cfg(all(target_arch = "x86_64", target_feature = "adx", target_feature = "bmi2"))]
 mod square_x86;
+mod switch;
 mod transform;
 
 pub use basic::{

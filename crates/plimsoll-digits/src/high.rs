@@ -9,13 +9,10 @@
 //! n - 1. **The whole product is therefore larger than the result by less than n units of column n - 1.**
 
 use crate::basic::{add_to, add_two_rows};
-use crate::multiply::{SQUARE_TRANSFORM, TRANSFORM, multiply, square};
+use crate::multiply::{multiply, square};
+use crate::switch::{MULDERS, SQUARE_MULDERS, SQUARE_TRANSFORM, TRANSFORM};
 use crate::{ONE_ROW, add_multiple};
 use plimsoll_base::{Limits, Result};
-
-/// From this many digits on, a full product of the highest digits and two short ones are faster.
-const MULDERS: usize = 140;
-const SQUARE_MULDERS: usize = 40;
 
 /// The columns of `a * b` from n - 2 on, for two numbers of n digits, n > 1. `out` has room for n + 2 digits. It is
 /// too small by less than n units of its second digit.
