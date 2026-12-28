@@ -26,10 +26,10 @@ MINUTES = 5
 def files(folder: Path) -> set[Path]:
     """Gives every file that matters, relative to the folder."""
     found = set()
-    for place, folders, names in folder.walk():
+    for place, folders, names in os.walk(folder):
         folders[:] = [name for name in folders if name not in SKIPPED]
         # A link to a folder is among the names.
-        found |= {(place / name).relative_to(folder) for name in names if name not in SKIPPED}
+        found |= {Path(place, name).relative_to(folder) for name in names if name not in SKIPPED}
     return found
 
 

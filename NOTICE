@@ -20,5 +20,7 @@ These are the files, and where their code comes from:
                                       GMP, mpn/x86_64/coreibwl/sqr_basecase.asm (LGPL-3.0-or-later)
   bench                               Sorrel, bench (LGPL-3.0-or-later)
   benchmarks/{inside,calls}.py        Sorrel, benchmarks (LGPL-3.0-or-later)
+  tests/break.py                      Ferrule, tests/break.py and tests/repository.py
+                                      (Apache-2.0 WITH LLVM-exception)
   tests/test_crates.py                Zorn, tests/test_crates.py
                                       (Apache-2.0 WITH LLVM-exception)
