@@ -5,7 +5,7 @@
 
 use crate::operations::OPERATIONS;
 use crate::{Answer, Question};
-use plimsoll_number::{Context, Round, from_text, sub};
+use plimsoll_number::{Context, ExponentRange, Float, Round, from_text, mul, round, sub, sum};
 
 /// A fault of the judge.
 pub struct Fault {
@@ -54,6 +54,49 @@ fn ignores_the_range(question: &Question, ours: &Answer, theirs: &Answer) -> boo
         && (theirs.integer, &theirs.text) == (ours.integer, &ours.text)
 }
 
+/// The sum of two products lies close to the middle between 0 and the smallest number. Ours is the neighbour on its own
+/// side of the middle, and MPFR's is the other one.
+fn takes_the_wrong_side(question: &Question, ours: &Answer, theirs: &Answer) -> bool {
+    let with = |x: (Float, i64)| Answer { floats: vec![x], ..ours.clone() };
+    question.rounding == Round::Nearest
+        && question.floats.iter().all(Float::is_regular)
+        && sides(question)
+            .is_some_and(|[right, wrong]| *ours == with(right) && *theirs == with(wrong))
+}
+
+/// If rounding without a limit for exponents makes this sum of two products the middle between 0 and the smallest
+/// number: the neighbour on the side of the exact sum, and the other one, with their directions.
+fn sides(question: &Question) -> Option<[(Float, i64); 2]> {
+    let unlimited = |precision: u64| {
+        let mut c = Context::new(precision).ok()?;
+        c.exponents = ExponentRange::WIDEST;
+        Some(c)
+    };
+    let exact_product = |x: &Float, y: &Float| {
+        mul(x, y, &mut unlimited(x.precision() + y.precision())?).ok().map(|(product, _)| product)
+    };
+    let [a, b, c, d] = question.floats.as_slice() else { return None };
+    let (first, mut second) = (exact_product(a, b)?, exact_product(c, d)?);
+    if OPERATIONS[question.operation].name == "fmms" {
+        second = second.negated();
+    }
+
+    let c = &mut unlimited(question.precision)?;
+    let (near, direction) = sum(&[first.clone(), second.clone()], c).ok()?;
+    let is_negative = near.is_negative();
+    // The smallest number is 1/2 * 2^min.
+    let power = |exponent: i64| Float::from_digits(is_negative, &[1], exponent).ok();
+    let (smallest, middle) = (power(question.range.min() - 1)?, power(question.range.min() - 2)?);
+    if near != middle || direction.is_eq() {
+        return None;
+    }
+    let rest = sum(&[first, second, middle.negated()], c).ok()?.0;
+    let is_beyond = rest.is_negative() == is_negative;
+    let away = (round(&smallest, c).ok()?.0, if is_negative { -1 } else { 1 });
+    let zero = (round(&Float::zero(is_negative), c).ok()?.0, -away.1);
+    Some(if is_beyond { [away, zero] } else { [zero, away] })
+}
+
 /// The number is halfway between two texts to an odd base, ours is the even one, and MPFR's is beside it.
 fn rounds_a_tie_twice(question: &Question, ours: &Answer, theirs: &Answer) -> bool {
     let (x, base) = (&question.floats[0], question.integers[0].unsigned_abs() as u8);
@@ -78,6 +121,12 @@ const FMMA: &str = "A product that is not zero but lies outside of the exponent 
                     flag for overflow or underflow. This happens with tiny products and with huge ones, for \
                     which 0 is even called exact. The product of two numbers other than 0 is not 0, and with \
                     a wider range MPFR agrees.";
+
+const SIDE: &str = "The sum is so close to the middle between 0 and the smallest number that rounding leads to the \
+                    middle first. MPFR then takes the neighbour on the other side of it, if both products have the \
+                    same sign in the sum and its inner sum is negative: add1.c tests `inex >= 0` without the sign \
+                    of the sum, which sub1.c and mpfr_check_range look at. Exact fractions show which side is right, \
+                    and MPFR agrees if it computes in a wider range and mpfr_check_range follows.";
 
 /// All that are known.
 pub const FAULTS: &[Fault] = &[
@@ -124,6 +173,8 @@ pub const FAULTS: &[Fault] = &[
     },
     Fault { name: "fmma", proof: FMMA, explains: ignores_the_range },
     Fault { name: "fmms", proof: FMMA, explains: ignores_the_range },
+    Fault { name: "fmma", proof: SIDE, explains: takes_the_wrong_side },
+    Fault { name: "fmms", proof: SIDE, explains: takes_the_wrong_side },
 ];
 
 /// The place of the fault in the list that explains this difference.

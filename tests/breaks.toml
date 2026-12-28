@@ -711,6 +711,13 @@ new = 'vec![a.clone(), long(&goal, &a, add)]'
 test = "plimsoll-bench"
 
 [[break]]
+why = "a sum on the wrong side of the middle counts as a fault of MPFR, even if it is ours"
+file = "crates/plimsoll-bench/src/faults.rs"
+old = "    let is_beyond = rest.is_negative() == is_negative;"
+new = "    let is_beyond = true;"
+test = "plimsoll-bench"
+
+[[break]]
 why = "any difference counts as a known fault of MPFR"
 file = "crates/plimsoll-bench/src/faults.rs"
 old = '    theirs.flags & flag == 0 && *ours'

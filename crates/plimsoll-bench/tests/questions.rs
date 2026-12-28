@@ -160,13 +160,24 @@ fn the_faults_of_mpfr_are_told_apart_from_ours() {
     back.rounding = Round::Away;
     let mut huge = question("fmma", 53, &[8.0, 8.0, 0.0, 1.0], [0; 2]);
     huge.range = ExponentRange::new(-9, 4).unwrap();
-    let cases: [(Question, Change); 6] = [
+    // A little beyond the middle between 0 and the smallest number, and 3/4 of it, which has the middle as its only
+    // neighbour above. For the second one, MPFR turns the signs around, because the second product is the larger one.
+    let power = |exponent| 2f64.powi(exponent);
+    let mut beyond =
+        question("fmms", 1, &[power(-77), -power(-120), -power(-15), -power(-188)], [0; 2]);
+    beyond.range = ExponentRange::new(-195, 5001).unwrap();
+    let mut before =
+        question("fmms", 1, &[power(-28), power(-22), -0.75 * power(-20), power(-22)], [0; 2]);
+    before.range = ExponentRange::new(-40, 1000).unwrap();
+    let cases: [(Question, Change); 8] = [
         (modulo_zero, |answer| answer.flags = 0),
         (tie, |answer| answer.text = "111".into()),
         (binary, |answer| answer.flags = 0),
         (tiny, |answer| answer.flags = 0),
         (back, |answer| set_zero(answer, 1)),
         (huge, |answer| set_zero(answer, 53)),
+        (beyond, |answer| answer.floats[0] = (one_bit(&Float::zero(true)), 1)),
+        (before, |answer| answer.floats[0] = (one_bit(&Float::from(2f64.powi(-41))), 1)),
     ];
     for (question, change) in cases {
         let ours = question.answer();
@@ -181,6 +192,10 @@ fn the_faults_of_mpfr_are_told_apart_from_ours() {
         let other = question_with_another_name(&question);
         assert_eq!(faults::find(&other, &ours, &theirs), None, "{question}");
     }
+}
+
+fn one_bit(x: &Float) -> Float {
+    round(x, &mut Context::new(1).unwrap()).unwrap().0
 }
 
 fn set_zero(answer: &mut Answer, precision: u64) {
