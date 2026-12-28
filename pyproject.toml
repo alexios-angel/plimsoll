@@ -5,10 +5,32 @@ description = "Floating-point numbers of any precision, correctly rounded, in pu
 readme = "README.md"
 license = "LGPL-3.0-or-later"
 license-files = ["COPYING", "COPYING.LESSER", "NOTICE"]
+authors = [{ name = "Alexios Angel" }]
 requires-python = ">=3.11"
 dependencies = []
+keywords = [
+    "arbitrary-precision",
+    "correct-rounding",
+    "floating-point",
+    "mpfr",
+    "multiple-precision",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
 # It is the version in Cargo.toml.
 dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/alexios-angel/plimsoll"
+Issues = "https://github.com/alexios-angel/plimsoll/issues"
+Documentation = "https://github.com/alexios-angel/plimsoll/blob/main/docs/how-it-works.md"
 
 [dependency-groups]
 dev = ["mypy>=1.19", "numpy>=2.3", "pytest>=9", "ruff>=0.17", "ty>=0.0.1"]
