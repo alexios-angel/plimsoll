@@ -1,0 +1,179 @@
+# Mistakes that a test has to notice. break.py makes them one at a time in a copy of the code.
+# `old` has to be there exactly once. `test` is a crate and what `cargo test` runs of it, or begins
+# with `pytest`. `fast` builds for newer processors, which have code of their own.
+
+[[break]]
+why = "a sum in lanes forgets the sign of a number"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "self.lanes[usize::from(is_negative)].each_mut()"
+new = "self.lanes[usize::from(is_negative && count > 1)].each_mut()"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a sum in lanes drops the bits that move into the lane above a short number"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "        upper[digits.len()] += top >> 32;"
+new = "        let _ = &upper;"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a sum in lanes drops the bits that move into the lane above a long number"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "        lower[N] += top & LOWER;"
+new = ""
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "the lanes have no room for the sign of the sum"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "bits.saturating_add(u64::from(bits_of(length)) + 1).div_ceil(64)"
+new = "bits.max(1).div_ceil(64)"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a long sum takes the numbers after a group for nothing"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "        return c.round_beside(out, first.part(), first.is_negative == group.is_negative);"
+new = "        return c.round_part(out, first.part());"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "the exponent of a sum of products overflows"
+file = "crates/plimsoll-number/src/add.rs"
+old = "a.exponent.saturating_add(64)"
+new = "a.exponent + 64"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "the exponent of a short quotient overflows"
+file = "crates/plimsoll-number/src/short_divide.rs"
+old = "clamp(a.exponent - b.exponent)"
+new = "(a.exponent - b.exponent)"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "the exponent of a long quotient overflows"
+file = "crates/plimsoll-number/src/divide.rs"
+old = "    let mut exponent = clamp(a.exponent - b.exponent);"
+new = "    let mut exponent = a.exponent - b.exponent;"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "a number of zeros at the top is not subtracted from the exponent"
+file = "crates/plimsoll-number/src/round.rs"
+old = "saturating_sub(64 * zeros as i64 + i64::from(shift))"
+new = "saturating_sub(i64::from(shift))"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a result is settled although its error reaches the middle"
+file = "crates/plimsoll-number/src/round.rs"
+old = "    let room = 2 * error + 1;"
+new = "    let room = error / 2;"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "a tie goes to the odd neighbour"
+file = "crates/plimsoll-number/src/round.rs"
+old = "        let is_odd = low >> unused & 1 == 1;"
+new = "        let is_odd = low >> unused & 1 == 0;"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a tie of a short number goes to the odd neighbour"
+file = "crates/plimsoll-number/src/short.rs"
+old = "cut > (1 << 63) - (low >> unused & 1)"
+new = "cut > (1 << 63) - (!low >> unused & 1)"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "rounding to a short number overlooks bits far below"
+file = "crates/plimsoll-number/src/short.rs"
+old = "        is_more = after << shift != 0 || rest.iter().rev().skip(1).any(|&digit| digit != 0);"
+new = "        is_more = after << shift != 0;"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a comparison overlooks the end of the longer number"
+file = "crates/plimsoll-number/src/add.rs"
+old = "    is_over(a_low).cmp(&is_over(b_low))"
+new = "    is_over(&a_low[..0]).cmp(&is_over(b_low))"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "two negative numbers are compared by their size"
+file = "crates/plimsoll-number/src/compare.rs"
+old = "if self.is_negative { order.reverse() } else { order }"
+new = "order"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a number that is half more than a whole one always rounds up"
+file = "crates/plimsoll-number/src/convert.rs"
+old = "        is_half && (is_more || is_odd)"
+new = "        is_half && (is_more || is_odd || true)"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a whole number loses its highest bits when it moves up"
+file = "crates/plimsoll-number/src/convert.rs"
+old = """    let top = plimsoll_digits::shift_left(&mut out[zeros..], digits, (bits % 64) as u32);
+    out.push(top);"""
+new = """    plimsoll_digits::shift_left(&mut out[zeros..], digits, (bits % 64) as u32);"""
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a double without a leading one gets the wrong exponent"
+file = "crates/plimsoll-number/src/convert.rs"
+old = "        0 => (0, 1),"
+new = "        0 => (0, 0),"
+test = "plimsoll-number"
+
+[[break]]
+why = "a fraction is not in lowest terms"
+file = "crates/plimsoll-number/src/convert.rs"
+old = "    let zeros = 64 * digits.len() as u64 - x.min_precision();"
+new = "    let zeros = (64 * digits.len() as u64 - x.min_precision()).saturating_sub(1);"
+test = "plimsoll-number"
+
+[[break]]
+why = "rounding to a whole number raises no flag"
+file = "crates/plimsoll-number/src/whole.rs"
+old = "    let direction = direction(grows, x.is_negative);"
+new = "    let direction = direction(!grows, x.is_negative);"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "the upper half of a product is trusted more than it may be"
+file = "crates/plimsoll-number/src/multiply.rs"
+old = "if is_settled(&work, c.precision, count as u64) {"
+new = "if is_settled(&work, c.precision, 0) {"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "a fused sum trusts the upper half of its product"
+file = "crates/plimsoll-number/src/multiply.rs"
+old = "    let is_same = above == below"
+new = "    let is_same = true || above == below"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "a long sum in one pass forgets the bits below"
+file = "crates/plimsoll-number/src/add.rs"
+old = "        let below = b[0] << (64 - shift);"
+new = "        let below = b[0] << (64 - shift) & (u64::MAX >> 1);"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "an approximate root is taken for the exact one"
+file = "crates/plimsoll-number/src/root.rs"
+old = "is_settled(digits, c.precision, 7)"
+new = "is_settled(digits, c.precision, 0)"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "an approximate reciprocal of a root is taken for the exact one"
+file = "crates/plimsoll-number/src/root.rs"
+old = "is_settled(digits, c.precision, 4)"
+new = "is_settled(digits, c.precision, 0)"
+test = "plimsoll-number --lib"
