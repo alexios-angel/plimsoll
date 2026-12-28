@@ -30,6 +30,26 @@ impl PartialEq for Float {
 }
 
 impl Float {
+    /// The total order of IEEE 754: -NaN, -infinity, ..., -0, +0, ..., +infinity, +NaN.
+    ///
+    /// ```
+    /// use plimsoll_number::Float;
+    /// assert!(Float::zero(true).total_cmp(&Float::zero(false)).is_lt());
+    /// assert!(Float::infinity(false).total_cmp(&Float::nan()).is_lt());
+    /// ```
+    #[must_use]
+    pub fn total_cmp(&self, other: &Float) -> Ordering {
+        // -1 for a NaN below all numbers, and 1 for one above them.
+        let place = |x: &Float| match (x.is_nan(), x.is_negative) {
+            (false, _) => 0,
+            (true, true) => -1,
+            (true, false) => 1,
+        };
+        let order = self.partial_cmp(other).unwrap_or(Equal);
+        let signs = other.is_negative.cmp(&self.is_negative);
+        place(self).cmp(&place(other)).then(order).then(signs)
+    }
+
     /// Enough to compare two numbers of different kinds or signs.
     fn rank(&self) -> i8 {
         let size = match self.kind {
@@ -76,32 +96,6 @@ pub fn compare_abs(a: &Float, b: &Float, c: &mut Context) -> Ordering {
     a.rank().abs().cmp(&b.rank().abs())
 }
 
-/// The total order of IEEE 754: -NaN, -infinity, ..., -0, +0, ..., +infinity, +NaN.
-///
-/// ```
-/// use plimsoll_number::{Float, total_order};
-/// assert!(total_order(&Float::zero(true), &Float::zero(false)).is_lt());
-/// assert!(total_order(&Float::infinity(false), &Float::nan()).is_lt());
-/// ```
-#[must_use]
-pub fn total_order(a: &Float, b: &Float) -> Ordering {
-    let order = match (a.is_nan(), b.is_nan()) {
-        (true, true) => Equal,
-        (true, false) => Greater,
-        (false, true) => Less,
-        (false, false) => {
-            let order = a.partial_cmp(b).unwrap_or(Equal);
-            return order.then(b.is_negative.cmp(&a.is_negative));
-        }
-    };
-    match (a.is_nan() && a.is_negative, b.is_nan() && b.is_negative) {
-        (true, true) => Equal,
-        (true, false) => Less,
-        (false, true) => Greater,
-        (false, false) => order,
-    }
-}
-
 /// The smaller one of two numbers, rounded. NaN counts only if both are NaN, and -0 is below +0.
 ///
 /// ```
@@ -129,7 +123,7 @@ fn pick(a: &Float, b: &Float, wanted: Ordering, c: &mut Context) -> Result<(Floa
     let picked = match (a.is_nan(), b.is_nan()) {
         (true, _) => b,
         (_, true) => a,
-        _ if total_order(b, a) == wanted => b,
+        _ if b.total_cmp(a) == wanted => b,
         _ => a,
     };
     crate::convert::round(picked, c)

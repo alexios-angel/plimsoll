@@ -1,6 +1,6 @@
 //! A number and a fraction, with a single rounding.
 
-use crate::add::{add_exact, add_parts, compare_sizes};
+use crate::add::{add_parts, add_whole, compare_sizes};
 use crate::compare::compare;
 use crate::context::{Context, Round};
 use crate::divide::divide_with_rest;
@@ -66,7 +66,7 @@ impl Fraction {
 pub fn add_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, Ordering)> {
     let mut out = Float::default();
     if let Some(special) = y.special() {
-        return add_exact(x, &special, c);
+        return add_whole(x, &special, c);
     }
     if x.is_zero() {
         let direction = divide_with_rest(&mut out, y.above.part(), y.below.part(), false, c)?;

@@ -134,33 +134,33 @@ fn special_sum(
 /// Adding such a zero changes nothing, not even the sign of a zero.
 ///
 /// ```
-/// use plimsoll_number::{Context, Float, add_exact};
+/// use plimsoll_number::{Context, Float, add_whole};
 /// let mut c = Context::new(53).unwrap();
-/// assert!(add_exact(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
+/// assert!(add_whole(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
 /// ```
-pub fn add_exact(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+pub fn add_whole(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     if y.is_zero() { crate::convert::round(x, c) } else { add(x, y, c) }
 }
 
-/// `x - y`, where `y` comes from a type whose zero has no sign.
+/// `x - y`, where `y` comes from a type whose zero has no sign, such as a whole number.
 ///
 /// ```
-/// use plimsoll_number::{Context, Float, sub_exact};
+/// use plimsoll_number::{Context, Float, sub_whole};
 /// let mut c = Context::new(53).unwrap();
-/// assert!(sub_exact(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
+/// assert!(sub_whole(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
 /// ```
-pub fn sub_exact(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+pub fn sub_whole(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     if y.is_zero() { crate::convert::round(x, c) } else { sub(x, y, c) }
 }
 
-/// `y - x`, where `y` comes from a type whose zero has no sign.
+/// `y - x`, where `y` comes from a type whose zero has no sign, such as a whole number.
 ///
 /// ```
-/// use plimsoll_number::{Context, Float, exact_sub};
+/// use plimsoll_number::{Context, Float, whole_sub};
 /// let mut c = Context::new(53).unwrap();
-/// assert!(exact_sub(&Float::from(0), &Float::zero(false), &mut c).unwrap().0.is_negative());
+/// assert!(whole_sub(&Float::from(0), &Float::zero(false), &mut c).unwrap().0.is_negative());
 /// ```
-pub fn exact_sub(y: &Float, x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+pub fn whole_sub(y: &Float, x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     if y.is_zero() { crate::convert::neg(x, c) } else { sub(y, x, c) }
 }
 

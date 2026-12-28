@@ -466,7 +466,7 @@ In `crates/plimsoll-number/src/lib.rs`, below `mod approximation;`:
 mod average;
 ```
 
-In `crates/plimsoll-number/src/lib.rs`, below `pub use add::{add, add_exact, add_to, exact_sub, sub, sub_exact, sub_to};`:
+In `crates/plimsoll-number/src/lib.rs`, below `pub use add::{add, add_to, add_whole, sub, sub_to, sub_whole, whole_sub};`:
 
 ```rust,ignore
 pub use average::average;

@@ -693,20 +693,24 @@ impl Float {
         // The leading one is not stored. Leaving it in adds one to the exponent.
         ((self.exponent + format.max - 3) as u64, kept)
     }
-}
 
-/// A double from 1/2 to 1 and an exponent that give `x` together. The exponent is 0 for all that is not
-/// regular.
-///
-/// ```
-/// use plimsoll_number::{Float, Round, to_f64_and_exponent};
-/// assert_eq!(to_f64_and_exponent(&Float::from(-6), Round::Nearest), (-0.75, 3));
-/// ```
-#[must_use]
-pub fn to_f64_and_exponent(x: &Float, rounding: Round) -> (f64, i64) {
-    if !x.is_regular() {
-        return (x.to_f64(rounding), 0);
+    /// A double from 1/2 to 1 and an exponent that give this number together. The exponent is 0 for all that is not
+    /// regular.
+    ///
+    /// ```
+    /// use plimsoll_number::{Float, Round};
+    /// assert_eq!(Float::from(-6).to_f64_and_exponent(Round::Nearest), (-0.75, 3));
+    /// ```
+    #[must_use]
+    pub fn to_f64_and_exponent(&self, rounding: Round) -> (f64, i64) {
+        if !self.is_regular() {
+            return (self.to_f64(rounding), 0);
+        }
+        let fraction = Float { exponent: 0, ..self.clone() }.to_f64(rounding);
+        // Rounding can lead up to 1.
+        if fraction.abs() == 1.0 {
+            return (fraction / 2.0, self.exponent + 1);
+        }
+        (fraction, self.exponent)
     }
-    let fraction = Float { exponent: 0, ..x.clone() }.to_f64(rounding);
-    if fraction.abs() == 1.0 { (fraction / 2.0, x.exponent + 1) } else { (fraction, x.exponent) }
 }

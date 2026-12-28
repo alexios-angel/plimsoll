@@ -75,7 +75,7 @@ fn whole_numbers_and_fractions_come_back() {
             let (whole, expected) = to_whole(&x, Whole::By(rounding), &mut wide).unwrap();
             let back = from_integer(is_negative, &digits, 0, &mut wide).unwrap().0;
             assert_eq!((&back, direction), (&whole, expected), "{x:?} {rounding:?}");
-            assert_eq!(c.flags.inexact, !is_whole(&x), "{x:?} {rounding:?}");
+            assert_eq!(c.flags.inexact, !x.is_whole(), "{x:?} {rounding:?}");
         }
     }
 }

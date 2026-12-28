@@ -200,8 +200,28 @@ pub fn fma_to(
 /// ```
 pub fn fms(a: &Float, b: &Float, z: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     let mut out = Float::default();
-    let direction = fused(&mut out, a, b, (z, !z.is_negative), c)?;
+    let direction = fms_to(&mut out, a, b, z, c)?;
     Ok((out, direction))
+}
+
+/// `a * b - z`, written into a number that exists already.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, Round, fms_to};
+/// let mut c = Context::new(53).unwrap();
+/// let mut out = Float::default();
+/// fms_to(&mut out, &Float::from(2), &Float::from(3), &Float::from(4), &mut c).unwrap();
+/// assert_eq!(out.to_f64(Round::Nearest), 2.0);
+/// ```
+#[inline]
+pub fn fms_to(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    z: &Float,
+    c: &mut Context,
+) -> Result<Ordering> {
+    fused(out, a, b, (z, !z.is_negative), c)
 }
 
 /// `a * b` plus the size of `z` with another sign.

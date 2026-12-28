@@ -53,17 +53,23 @@ mod sum;
 mod text;
 mod whole;
 
-pub use add::{add, add_exact, add_to, exact_sub, sub, sub_exact, sub_to};
-pub use compare::{compare, compare_abs, dim, max, min, total_order};
+pub use add::{add, add_to, add_whole, sub, sub_to, sub_whole, whole_sub};
+pub use compare::{compare, compare_abs, dim, max, min};
 pub use context::{Context, ExponentRange, Flags, Round};
-pub use convert::*;
+pub use convert::{
+    Integer, Ratio, abs, copy_sign, fits_i16, fits_i32, fits_i64, fits_u16, fits_u32, fits_u64,
+    fraction_and_exponent, from_f64, from_f64_to, from_fraction, from_fraction_to, from_integer,
+    from_integer_to, neg, round, round_to, scale, to_fraction, to_fraction_to, to_i16, to_i32,
+    to_i64, to_integer, to_integer_and_exponent, to_integer_to, to_u16, to_u32, to_u64,
+    with_exponent, with_sign,
+};
 pub use divide::{div, div_to};
 pub use float::{Float, Kind};
 pub use fraction::{
     Fraction, add_fraction, compare_fraction, div_fraction, fraction_div, mul_fraction,
     sub_fraction,
 };
-pub use multiply::{fma, fma_to, fmma, fmms, fms, mul, mul_to, sqr, sqr_to};
+pub use multiply::{fma, fma_to, fmma, fmms, fms, fms_to, mul, mul_to, sqr, sqr_to};
 pub use neighbour::{next_above, next_below, next_toward};
 pub use plimsoll_base::{Error, Limits, Result, Stop};
 pub use remainder::{fmod, fmod_quotient, remainder, remainder_quotient};
@@ -71,7 +77,7 @@ pub use root::{hypot, rec_sqrt, rec_sqrt_to, sqrt, sqrt_to};
 pub use round::{check_range, subnormalize};
 pub use sum::{dot, sum};
 pub use text::{Text, digits_needed, from_text, from_text_start, to_shortest_text, to_text};
-pub use whole::{Whole, fraction_of, is_whole, split, to_whole, to_whole_first, to_whole_to};
+pub use whole::{Whole, fraction_of, split, to_whole, to_whole_first, to_whole_to};
 
 /// The examples in the README run as tests.
 #[cfg(doctest)]

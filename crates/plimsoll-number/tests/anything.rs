@@ -122,7 +122,7 @@ fn any_call_comes_back() {
             assert!(is_well_formed(&x), "{x:?} {y:?} {direction:?} {power} {c:?}");
         }
         let _ = (to_integer(&x, c), to_fraction(&x, c), to_integer_and_exponent(&x, c));
-        let _ = (to_i64(&x, c), to_u64(&x, c), fits_i64(&x, c), is_whole(&x), total_order(&x, &y));
+        let _ = (to_i64(&x, c), to_u64(&x, c), fits_i64(&x, c), x.is_whole(), x.total_cmp(&y));
         let _ = (compare(&x, &y, c), compare_abs(&x, &y, c), x.to_f32(c.rounding));
     }
     println!("{answers} answers and {errors} errors");

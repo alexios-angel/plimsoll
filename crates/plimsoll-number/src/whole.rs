@@ -109,33 +109,37 @@ fn bit_after(digits: &[u64], kept: u64) -> bool {
 /// context.
 ///
 /// ```
-/// use plimsoll_number::{Context, Float, Round, Whole, to_whole_first};
+/// use plimsoll_number::{Context, Float, Whole, to_whole_first};
 /// let mut c = Context::new(2).unwrap();
-/// let x = Float::from(5.5);
-/// // 5.5 -> 6, which has two bits.
-/// assert_eq!(to_whole_first(&x, Whole::HalfAway, &mut c).unwrap().0, Float::from(6));
+/// // 5.5 -> 6, which has two bits. So the second rounding is exact.
+/// let (x, direction) = to_whole_first(&Float::from(5.5), Whole::HalfAway, &mut c).unwrap();
+/// assert_eq!((x, direction), (Float::from(6), std::cmp::Ordering::Equal));
 /// ```
 pub fn to_whole_first(x: &Float, how: Whole, c: &mut Context) -> Result<(Float, Ordering)> {
-    if !x.is_regular() || is_whole(x) {
+    if !x.is_regular() || x.is_whole() {
         return crate::convert::round(x, c);
     }
     let (whole, _) = to_whole(x, how, &mut c.inner(x.precision)?)?;
     crate::convert::round(&whole, c)
 }
 
-/// Whether it is a whole number.
-///
-/// ```
-/// use plimsoll_number::{Float, is_whole};
-/// assert!(is_whole(&Float::from(4)) && !is_whole(&Float::from(0.5)));
-/// assert!(is_whole(&Float::zero(true)) && !is_whole(&Float::infinity(false)));
-/// ```
-#[must_use]
-pub fn is_whole(x: &Float) -> bool {
-    match x.kind {
-        Kind::Zero => true,
-        Kind::Regular => x.exponent > 0 && x.min_precision() <= x.exponent.unsigned_abs(),
-        _ => false,
+impl Float {
+    /// Whether it is a whole number.
+    ///
+    /// ```
+    /// use plimsoll_number::Float;
+    /// assert!(Float::from(4).is_whole() && !Float::from(0.5).is_whole());
+    /// assert!(Float::zero(true).is_whole() && !Float::infinity(false).is_whole());
+    /// ```
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        match self.kind {
+            Kind::Zero => true,
+            Kind::Regular => {
+                self.exponent > 0 && self.min_precision() <= self.exponent.unsigned_abs()
+            }
+            _ => false,
+        }
     }
 }
 
@@ -152,7 +156,7 @@ pub fn fraction_of(x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
         let direction = c.not_a_number(&mut out);
         return Ok((out, direction));
     }
-    if x.is_infinite() || is_whole(x) {
+    if x.is_infinite() || x.is_whole() {
         let direction = c.zero(&mut out, x.is_negative, Equal);
         return Ok((out, direction));
     }

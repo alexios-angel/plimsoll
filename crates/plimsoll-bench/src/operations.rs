@@ -169,12 +169,12 @@ operations! {
         add Floats(2), |q, c| rounded(add(&q.floats[0], &q.floats[1], c));
         sub Floats(2), |q, c| rounded(sub(&q.floats[0], &q.floats[1], c));
         dim Floats(2), |q, c| rounded(dim(&q.floats[0], &q.floats[1], c));
-        add_ui WithInteger, |q, c| rounded(add_exact(&q.floats[0], &unsigned(q), c));
-        add_si WithInteger, |q, c| rounded(add_exact(&q.floats[0], &signed(q), c));
-        sub_ui WithInteger, |q, c| rounded(sub_exact(&q.floats[0], &unsigned(q), c));
-        sub_si WithInteger, |q, c| rounded(sub_exact(&q.floats[0], &signed(q), c));
-        ui_sub WithInteger, |q, c| rounded(exact_sub(&unsigned(q), &q.floats[0], c));
-        si_sub WithInteger, |q, c| rounded(exact_sub(&signed(q), &q.floats[0], c));
+        add_ui WithInteger, |q, c| rounded(add_whole(&q.floats[0], &unsigned(q), c));
+        add_si WithInteger, |q, c| rounded(add_whole(&q.floats[0], &signed(q), c));
+        sub_ui WithInteger, |q, c| rounded(sub_whole(&q.floats[0], &unsigned(q), c));
+        sub_si WithInteger, |q, c| rounded(sub_whole(&q.floats[0], &signed(q), c));
+        ui_sub WithInteger, |q, c| rounded(whole_sub(&unsigned(q), &q.floats[0], c));
+        si_sub WithInteger, |q, c| rounded(whole_sub(&signed(q), &q.floats[0], c));
         add_d WithDouble, |q, c| rounded(add(&q.floats[0], &given_double(q), c));
         sub_d WithDouble, |q, c| rounded(sub(&q.floats[0], &given_double(q), c));
         d_sub WithDouble, |q, c| rounded(sub(&given_double(q), &q.floats[0], c));
@@ -240,7 +240,7 @@ operations! {
         get_d Floats(1), |q, c| integer(double_bits(q.floats[0].to_f64(c.rounding)));
         get_flt Floats(1), |q, c| integer(double_bits(f64::from(q.floats[0].to_f32(c.rounding))));
         get_d_2exp Floats(1), |q, c| {
-            let (x, exponent) = to_f64_and_exponent(&q.floats[0], c.rounding);
+            let (x, exponent) = q.floats[0].to_f64_and_exponent(c.rounding);
             Ok(Answer { text: exponent.to_string(), ..integer(double_bits(x))? })
         };
     }
@@ -303,7 +303,7 @@ operations! {
             let parts = split(&q.floats[0], c)?;
             Ok(Answer { floats: parts.map(|(x, d)| (x, sign(d))).into(), ..Answer::default() })
         };
-        integer_p Floats(1), |q, _c| truth(is_whole(&q.floats[0]));
+        integer_p Floats(1), |q, _c| truth(q.floats[0].is_whole());
     }
     "remainders" {
         fmod Floats(2), |q, c| rounded(fmod(&q.floats[0], &q.floats[1], c));
@@ -327,7 +327,7 @@ operations! {
         };
         min Floats(2), |q, c| rounded(min(&q.floats[0], &q.floats[1], c));
         max Floats(2), |q, c| rounded(max(&q.floats[0], &q.floats[1], c));
-        total_order_p Floats(2), |q, _c| truth(total_order(&q.floats[0], &q.floats[1]).is_le());
+        total_order_p Floats(2), |q, _c| truth(q.floats[0].total_cmp(&q.floats[1]).is_le());
         equal_p Floats(2), |q, _c| test(q, Ordering::is_eq);
         less_p Floats(2), |q, _c| test(q, Ordering::is_lt);
         lessequal_p Floats(2), |q, _c| test(q, Ordering::is_le);

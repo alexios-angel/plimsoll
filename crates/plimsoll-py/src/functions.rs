@@ -162,7 +162,7 @@ questions! {
     /// Whether x is neither NaN nor infinite nor zero.
     isnormal = Float::is_regular;
     /// Whether x is a whole number.
-    isint = number::is_whole;
+    isint = Float::is_whole;
     /// Whether x has a minus sign. Zeros and NaN have signs, too.
     signbit = Float::is_negative;
 }
@@ -299,7 +299,7 @@ impl Context {
     /// Whether x comes before y, or is the same, in an order that has a place for NaN and for the sign of zero.
     #[pyo3(signature = (x, y, /))]
     fn total_order_p(&self, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<bool> {
-        Ok(number::total_order(&*read_one(x)?, &*read_one(y)?).is_le())
+        Ok(read_one(x)?.total_cmp(&*read_one(y)?).is_le())
     }
 
     /// The text of x with n digits, to a base from 2 to 62.
