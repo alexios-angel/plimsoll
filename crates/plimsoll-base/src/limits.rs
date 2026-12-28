@@ -13,7 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Why a call stopped before it had an answer.
+///
+/// It fills a word, so that [`Error`] consists of whole words. Otherwise each `Result` with a list in it is copied in
+/// pieces that a processor has to wait for, which costs about 10 ns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(usize)]
 pub enum Stop {
     /// It took too long.
     Time,
