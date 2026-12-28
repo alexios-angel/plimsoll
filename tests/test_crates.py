@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # Which other crates of Plimsoll each one may use directly. A new arrow has to be added here.
 USES = {
     "plimsoll-base": "",
+    "plimsoll-digits": "base",
     "plimsoll-py": "base",
 }
 

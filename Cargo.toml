@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 plimsoll-base = { path = "crates/plimsoll-base" }
+plimsoll-digits = { path = "crates/plimsoll-digits" }
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
 
 [workspace.lints.rust]

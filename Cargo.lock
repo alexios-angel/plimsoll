@@ -25,6 +25,13 @@ name = "plimsoll-base"
 version = "0.1.0"
 
 [[package]]
+name = "plimsoll-digits"
+version = "0.1.0"
+dependencies = [
+ "plimsoll-base",
+]
+
+[[package]]
 name = "plimsoll-py"
 version = "0.1.0"
 dependencies = [
