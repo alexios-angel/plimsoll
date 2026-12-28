@@ -1,12 +1,15 @@
 //! Limits on time and memory, and a way to stop a long call from outside.
 //!
 //! The work itself asks now and then whether to go on. From Sorrel, crates/sorrel-base/src/limits.rs
-//! (Alexios Angel, 2026, LGPL-3.0-or-later), which took the idea from Zorn. Threads were left out.
+//! (Alexios Angel, 2026, LGPL-3.0-or-later), which took the idea from Zorn. Threads were left out, and
+//! memory that is used again was added.
 
 use crate::{Error, Result};
+use std::any::Any;
 use std::fmt;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Why a call stopped before it had an answer.
@@ -46,19 +49,29 @@ pub type Interrupt = Arc<dyn Fn() -> bool + Send + Sync>;
 /// drop(first);
 /// assert!(limits.room(800).is_ok());
 /// ```
-#[derive(Clone, Default)]
+///
+/// They also keep up to 16 MB of memory that a long calculation has used, for the next one. Getting it from the
+/// system each time can take as long as a product. A copy of the limits starts without any.
+#[derive(Default)]
 pub struct Limits {
     deadline: Option<Instant>,
     /// The bytes that are allowed, and those that are taken right now.
     memory: Option<(usize, Arc<AtomicUsize>)>,
     interrupt: Option<Interrupt>,
+    /// Empty lists of any type, the oldest first, each with its size in bytes.
+    kept: Mutex<Vec<(usize, Box<dyn Any + Send>)>>,
 }
+
+/// Lists with fewer bytes are not kept, because asking for them takes little time.
+const SMALLEST: usize = 1 << 15;
+/// All lists that are kept have at most this many bytes together.
+const KEPT: usize = 1 << 24;
 
 impl Limits {
     /// No limits.
     #[must_use]
     pub const fn none() -> Limits {
-        Limits { deadline: None, memory: None, interrupt: None }
+        Limits { deadline: None, memory: None, interrupt: None, kept: Mutex::new(Vec::new()) }
     }
 
     /// Stop after this many seconds, counted from now.
@@ -115,6 +128,70 @@ impl Limits {
             Err(_) => Err(Error::Stopped(Stop::Memory)),
         }
     }
+
+    /// An empty list with room for so many things. It counts as taken for as long as it lives, and then its memory is
+    /// kept for the next one.
+    ///
+    /// ```
+    /// use plimsoll_base::Limits;
+    /// let limits = Limits::none();
+    /// let mut list = limits.list(3)?;
+    /// list.extend([1, 2, 3]);
+    /// assert_eq!(list[1], 2);
+    /// # Ok::<(), plimsoll_base::Error>(())
+    /// ```
+    pub fn list<T: Send + 'static>(&self, count: usize) -> Result<Memory<'_, T>> {
+        let bytes = count.saturating_mul(size_of::<T>());
+        let room = self.room(bytes)?;
+        let mut list = if bytes < SMALLEST { Vec::new() } else { self.find(bytes) };
+        list.try_reserve_exact(count).map_err(|_| Error::Stopped(Stop::Memory))?;
+        Ok(Memory { list, limits: self, _room: room })
+    }
+
+    /// So many zeros.
+    ///
+    /// ```
+    /// assert_eq!(plimsoll_base::Limits::none().zeros(2)?[..], [0, 0]);
+    /// # Ok::<(), plimsoll_base::Error>(())
+    /// ```
+    pub fn zeros(&self, count: usize) -> Result<Memory<'_, u64>> {
+        let mut list = self.list(count)?;
+        list.resize(count, 0);
+        Ok(list)
+    }
+
+    /// The smallest list of this type with so many bytes that was kept.
+    fn find<T: Send + 'static>(&self, bytes: usize) -> Vec<T> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let fits = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, (size, list))| *size >= bytes && list.is::<Vec<T>>());
+        let Some((place, _)) = fits.min_by_key(|(_, (size, _))| *size) else { return Vec::new() };
+        kept.remove(place).1.downcast().map_or(Vec::new(), |list| *list)
+    }
+
+    fn keep<T: Send + 'static>(&self, list: Vec<T>) {
+        let bytes = list.capacity().saturating_mul(size_of::<T>());
+        if (SMALLEST..=KEPT).contains(&bytes) {
+            let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            while kept.iter().map(|(size, _)| size).sum::<usize>() + bytes > KEPT {
+                kept.remove(0);
+            }
+            kept.push((bytes, Box::new(list)));
+        }
+    }
+}
+
+impl Clone for Limits {
+    fn clone(&self) -> Limits {
+        Limits {
+            deadline: self.deadline,
+            memory: self.memory.clone(),
+            interrupt: self.interrupt.clone(),
+            kept: Mutex::default(),
+        }
+    }
 }
 
 impl fmt::Debug for Limits {
@@ -139,6 +216,34 @@ impl Drop for Room {
     }
 }
 
+/// A list whose memory is counted, and kept for the next one. See [`Limits::list`].
+#[derive(Debug)]
+pub struct Memory<'a, T: Send + 'static> {
+    list: Vec<T>,
+    limits: &'a Limits,
+    _room: Room,
+}
+
+impl<T: Send> Deref for Memory<'_, T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.list
+    }
+}
+
+impl<T: Send> DerefMut for Memory<'_, T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.list
+    }
+}
+
+impl<T: Send> Drop for Memory<'_, T> {
+    fn drop(&mut self) {
+        self.list.clear();
+        self.limits.keep(std::mem::take(&mut self.list));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +263,28 @@ mod tests {
     fn a_time_that_never_comes_is_no_limit() {
         assert!(Limits::none().with_seconds(1e18).unwrap().check().is_ok());
         assert!(Limits::none().with_seconds(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn memory_is_used_again() {
+        let limits = Limits::none().with_bytes(1 << 25);
+        let place = limits.zeros(10_000).unwrap().as_ptr();
+        // A list of another type, or a longer one, has to be new. The next one fits.
+        let other = limits.list::<f64>(10_000).unwrap();
+        let longer = limits.list::<u64>(10_001).unwrap();
+        assert_eq!(limits.zeros(9_000).unwrap().as_ptr(), place);
+        assert!(limits.zeros(9_000).unwrap().iter().all(|&x| x == 0));
+        assert!(limits.zeros(1 << 22).is_err());
+        drop((other, longer));
+        assert_eq!(limits.kept.lock().unwrap().len(), 3);
+        // Too many are not kept, and nor are very long and very short ones.
+        for _ in 0..3 {
+            drop((limits.zeros(1 << 20).unwrap(), limits.zeros(1 << 20).unwrap()));
+        }
+        drop((limits.zeros(1 << 21).unwrap(), limits.zeros(10).unwrap()));
+        let bytes: usize = limits.kept.lock().unwrap().iter().map(|(size, _)| size).sum();
+        assert_eq!(bytes, KEPT);
+        assert!(limits.clone().kept.lock().unwrap().is_empty());
     }
 
     #[test]

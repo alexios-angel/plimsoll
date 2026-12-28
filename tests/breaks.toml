@@ -3,6 +3,41 @@
 # with `pytest`. `fast` builds for newer processors, which have code of their own.
 
 [[break]]
+why = "a missing feature is not called missing"
+file = "crates/plimsoll-base/src/error.rs"
+old = 'write!(f, "not supported: {what}")'
+new = "f.write_str(what)"
+test = "plimsoll-base"
+
+[[break]]
+why = "memory that was given back still counts as taken"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "            taken.fetch_sub(*bytes, Ordering::Relaxed);"
+new = "            let _ = (bytes, taken);"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "the memory of a list doesn't count"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "        let room = self.room(bytes)?;"
+new = "        let room = self.room(0)?;"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "the limits keep memory without end"
+file = "crates/plimsoll-base/src/limits.rs"
+old = ".sum::<usize>() + bytes > KEPT {"
+new = ".sum::<usize>() + bytes > usize::MAX - 1 {"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "random numbers are not those that they were in every other run"
+file = "crates/plimsoll-base/src/random.rs"
+old = "        z ^ (z >> 31)"
+new = "        z ^ (z >> 32)"
+test = "plimsoll-base"
+
+[[break]]
 why = "a sum in lanes forgets the sign of a number"
 file = "crates/plimsoll-number/src/sum.rs"
 old = "self.lanes[usize::from(is_negative)].each_mut()"

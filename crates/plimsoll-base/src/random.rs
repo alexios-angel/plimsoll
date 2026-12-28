@@ -8,9 +8,9 @@
 ///
 /// ```
 /// use plimsoll_base::Random;
-/// let (mut a, mut b) = (Random::new(1), Random::new(1));
-/// assert_eq!(a.word(), b.word());
-/// assert!(a.below(10) < 10);
+/// let mut random = Random::new(1_234_567);
+/// assert_eq!(random.word(), 6_457_827_717_110_365_317);
+/// assert!(random.below(10) < 10);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Random(u64);

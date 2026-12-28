@@ -6,5 +6,5 @@ mod limits;
 mod random;
 
 pub use error::{Error, Result};
-pub use limits::{Interrupt, Limits, Room, Stop};
+pub use limits::{Interrupt, Limits, Memory, Room, Stop};
 pub use random::Random;
