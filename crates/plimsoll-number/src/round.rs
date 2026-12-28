@@ -218,6 +218,24 @@ impl Context {
     }
 }
 
+/// Whether a result rounds in the same way as the exact one, which is larger by less than `error` units of the
+/// second digit. The exact one may then not be a number of `precision` bits, and not be halfway between two.
+///
+/// There are at least two digits more than the result has, and at most one of the highest bits is 0.
+pub(crate) fn is_settled(digits: &[u64], precision: u64, error: u64) -> bool {
+    let Some(top) = digits.last() else { return false };
+    // The 64 bits after those that are kept.
+    let kept = precision + u64::from(top.leading_zeros());
+    let (skip, shift) = ((kept / 64) as usize, (kept % 64) as u32);
+    let Some(&[low, high]) = digits[..digits.len() - skip].last_chunk() else { return false };
+    let next = high << shift | low >> 1 >> (63 - shift);
+    // If the highest bit is 0, one unit of the second digit can be two units here. One more is for what was cut
+    // off below. The exact bits must be neither 0 nor a half, and not reach the next of these two. Without the
+    // highest bit, both look like 0.
+    let room = 2 * error + 1;
+    next << 1 != 0 && (next << 1).checked_add(room << 1).is_some()
+}
+
 /// How many bits of the lowest digit a number of this precision doesn't use.
 #[inline(always)]
 pub(crate) fn unused_bits(precision: u64) -> u32 {

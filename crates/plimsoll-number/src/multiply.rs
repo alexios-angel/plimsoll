@@ -2,8 +2,8 @@
 
 use crate::add::add_parts;
 use crate::context::Context;
-use crate::float::{Float, Kind, Part};
-use crate::round::Raw;
+use crate::float::{Float, INLINE, Kind, Part, digits_for};
+use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
@@ -58,6 +58,14 @@ pub(crate) fn multiply_parts(
     b: Part<'_>,
     c: &mut Context,
 ) -> Result<Ordering> {
+    let count = digits_for(c.precision);
+    if count > INLINE
+        && a.digits.len() == count
+        && b.digits.len() == count
+        && let Some(direction) = multiply_upper(out, a, b, c)?
+    {
+        return Ok(direction);
+    }
     let is_negative = a.is_negative != b.is_negative;
     let mut work = c.work(a.digits.len() + b.digits.len())?;
     let done = product_digits(&mut work, a, b, c);
@@ -66,6 +74,31 @@ pub(crate) fn multiply_parts(
     let direction = done.and_then(|()| c.finish(out, raw));
     c.give_back(work);
     direction
+}
+
+/// The product, if its upper half is enough to round it. Exact results never are.
+fn multiply_upper(
+    out: &mut Float,
+    a: Part<'_>,
+    b: Part<'_>,
+    c: &mut Context,
+) -> Result<Option<Ordering>> {
+    let count = a.digits.len();
+    let mut work = c.work(count + 2)?;
+    if std::ptr::eq(a.digits, b.digits) {
+        plimsoll_digits::square_high(&mut work, a.digits, &c.limits)?;
+    } else {
+        plimsoll_digits::multiply_high(&mut work, a.digits, b.digits, &c.limits)?;
+    }
+    let mut direction = None;
+    if is_settled(&work, c.precision, count as u64) {
+        let is_negative = a.is_negative != b.is_negative;
+        let exponent = a.exponent + b.exponent;
+        direction =
+            Some(c.finish(out, Raw { is_negative, exponent, digits: &work, is_more: true })?);
+    }
+    c.give_back(work);
+    Ok(direction)
 }
 
 /// `a * a`, and the direction in which it was rounded.
@@ -318,4 +351,59 @@ fn special_kind(a: &Float, b: &Float) -> Float {
         _ => Zero,
     };
     Float::special(kind, a.is_negative != b.is_negative, 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Round;
+    use plimsoll_base::Random;
+
+    /// A number of `count` digits, most of which are often all 0 or all 1. The product of two of those is very
+    /// close to a number of the same precision, or to halfway between two.
+    fn number(random: &mut Random, count: usize) -> Float {
+        let mut digits = match random.below(4) {
+            0 => random.digits(count, 0),
+            1 => vec![u64::MAX; count],
+            _ => vec![0; count],
+        };
+        digits[count - 1] |= 1 << 63;
+        digits[0] ^= random.word() >> random.below(64);
+        let mut x = Float::default();
+        x.prepare(64 * count as u64).unwrap().copy_from_slice(&digits);
+        (x.kind, x.exponent, x.is_negative) = (Kind::Regular, 0, random.word() & 1 == 1);
+        x
+    }
+
+    /// Rounding from the upper half gives what the whole product gives.
+    #[test]
+    fn upper_halves_round_like_whole_products() {
+        let mut random = Random::new(3);
+        let mut settled = 0;
+        for i in 0..20_000 {
+            let count = 5 + i % 40 + 60 * usize::from(i % 50 == 0);
+            let a = number(&mut random, count);
+            let b = if i % 3 == 0 { a.clone() } else { number(&mut random, count) };
+            let b = if i % 3 == 0 { &a } else { &b };
+            let mut c = Context::new(64 * count as u64 - random.below(64) as u64).unwrap();
+            for rounding in [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away] {
+                c.rounding = rounding;
+                let (mut fast, mut slow) = (Float::default(), Float::default());
+                let Some(direction) =
+                    multiply_upper(&mut fast, a.part(), b.part(), &mut c).unwrap()
+                else {
+                    continue;
+                };
+                settled += 1;
+                let whole = Product::new(a.part(), b.part(), &c).unwrap();
+                let expected = c.round_part(&mut slow, whole.part()).unwrap();
+                assert_eq!(
+                    (direction, fast.digits(), fast.exponent),
+                    (expected, slow.digits(), slow.exponent)
+                );
+            }
+        }
+        // Neither all nor none, or this would test nothing.
+        assert!((50_000..99_000).contains(&settled), "{settled}");
+    }
 }
