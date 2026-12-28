@@ -1,7 +1,9 @@
 """The package as Python sees it: the way in and out. That results are right is tested in Rust."""
 
+import copy
 import math
 import operator
+import pickle
 import random
 import re
 import signal
@@ -223,6 +225,21 @@ def test_arrays():
     assert (c.mpf(np.array(["ff", "-1"]), base=16) == np.array([255, -1])).all()
 
 
+def test_numbers_can_be_copied_and_pickled():
+    c = Context(prec=300, rounding="f", emin=-5000)
+    third = c.fdiv(1, 3)
+    assert copy.copy(third) is third and copy.deepcopy([third])[0] is third
+    special = [math.inf, -math.inf, -0.0, 2**400, "1e-1400"]
+    for x in [third, c.fdiv(-7, 3, prec=1), *map(c.mpf, special)]:
+        back, context = pickle.loads(pickle.dumps((x, x.context)))
+        assert (back, back.prec, back.direction) == (x, x.prec, x.direction)
+        assert c.signbit(back) == c.signbit(x)
+        assert back.context is context and repr(context) == repr(c)
+    assert c.isnan(pickle.loads(pickle.dumps(c.mpf(math.nan))))
+    for same in [copy.copy(c), pickle.loads(pickle.dumps(c))]:
+        assert same is not c and repr(same) == repr(c) and same.flags == c.flags != Flags()
+
+
 def nested():
     """An array with itself inside."""
     array = np.empty(1, dtype=object)
@@ -256,6 +273,8 @@ WRONG: list[tuple[type[Exception], Any]] = [
     (ValueError, lambda c: c.mpf(1) % Context(prec=53).mpf(1)),
     (ValueError, lambda c: c.fdot([1], [1, 2])),
     (Unsupported, lambda c: c.sqrt(1j)),
+    (Unsupported, lambda c: round(c.mpf(1), 2)),
+    (Unsupported, lambda c: f"{c.mpf(1):.3f}"),
     (OverflowError, lambda c: c.ldexp(1, 1 << 64)),
     (AttributeError, lambda c: setattr(c, "prec", 5)),
 ]

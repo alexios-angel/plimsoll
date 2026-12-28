@@ -11,7 +11,7 @@ use plimsoll_number as number;
 use plimsoll_number::{ExponentRange, Float, Result, Round};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyString};
+use pyo3::types::{IntoPyDict, PyDict, PyString};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
@@ -247,5 +247,31 @@ impl Context {
         let doubles =
             if base == 10 { arrays::round_doubles(slf, x, options.as_ref())? } else { None };
         doubles.map_or_else(|| arrays::map([x], &once), Ok)
+    }
+
+    /// For copies and for pickle.
+    fn __getnewargs_ex__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<((u64, &'static str), Bound<'py, PyDict>)> {
+        let exponents = [("emin", self.emin()), ("emax", self.emax())].into_py_dict(py)?;
+        Ok(((self.prec(), self.rounding()), exponents))
+    }
+
+    fn __getstate__(&self) -> u8 {
+        self.flags.load(Relaxed)
+    }
+
+    fn __setstate__(&self, flags: u8) {
+        self.flags.store(flags, Relaxed);
+    }
+
+    /// Makes a number again that pickle has taken apart.
+    #[pyo3(name = "_restore")]
+    fn restore(slf: &Bound<'_, Self>, text: &str, prec: u64, direction: i8) -> PyResult<Number> {
+        let mut c = number::Context::new(prec).map_err(Failure)?;
+        c.exponents = ExponentRange::WIDEST;
+        let (value, _) = number::from_text(text, 16, &mut c).map_err(Failure)?;
+        Ok(Number::new(slf, value, direction.cmp(&0)))
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::arithmetic::{Operation, of_pair};
 use crate::context::{Answer, Context, is_long, keep};
-use crate::errors::Failure;
+use crate::errors::{Failure, Unsupported};
 use crate::read::{Exact, read, read_float};
 use crate::work::run;
 use crate::write::write_integer;
@@ -18,6 +18,8 @@ use std::cmp::Ordering;
 ///
 /// Its operators round as that context says. The other number has to belong to the same context, or be exact, such as
 /// an int, a float or a Fraction. Only % takes no Fraction such as 1/3, which has no end in binary.
+///
+/// Formatting such as f"{x:.3f}" is not supported yet. Context.nstr writes a number with so many digits.
 #[pyclass(frozen, module = "plimsoll", name = "mpf")]
 pub struct Number {
     pub value: Float,
@@ -304,8 +306,38 @@ impl Number {
     }
 
     /// The nearest int. Halves go to the even one.
-    fn __round__<'py>(&self, py: Python<'py>) -> Answer<'py> {
+    #[pyo3(signature = (ndigits = None))]
+    fn __round__<'py>(&self, py: Python<'py>, ndigits: Option<&Bound<'py, PyAny>>) -> Answer<'py> {
+        if ndigits.is_some() {
+            return Err(Unsupported::new_err("not supported yet: rounding to decimal places"));
+        }
         self.to_int(py, Round::Nearest)
+    }
+
+    fn __format__(&self, py: Python<'_>, spec: &str) -> PyResult<String> {
+        if !spec.is_empty() {
+            return Err(Unsupported::new_err(
+                "not supported yet: format specifications. nstr writes a number with so many digits",
+            ));
+        }
+        self.__str__(py)
+    }
+
+    /// Numbers never change, so a copy is the number itself.
+    fn __copy__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    fn __deepcopy__(slf: Py<Self>, _memo: &Bound<'_, PyAny>) -> Py<Self> {
+        slf
+    }
+
+    /// For pickle: a text to the base 16 holds all bits.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, (String, u64, i8))> {
+        let write = |x: &Float, c: &mut number::Context| number::to_text(x, 16, None, c);
+        let (text, _) = self.exactly(py, Round::Nearest, write)?;
+        let restore = self.context.bind(py).getattr("_restore")?;
+        Ok((restore, (text.to_string(), self.prec(), self.direction())))
     }
 
     /// The shortest text that gives the same number back.
