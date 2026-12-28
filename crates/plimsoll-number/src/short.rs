@@ -1,8 +1,8 @@
 //! Sums and products of numbers of one to four digits, when both operands and the result have equally many. Sums
 //! have it for up to 16.
 //!
-//! These are arrays of a fixed size, so the compiler unrolls the loops, and nothing is allocated. Whatever is
-//! rare is left to the general code.
+//! These are arrays of a fixed size, so the compiler unrolls the loops. Up to four digits are never allocated. Whatever
+//! is rare is left to the general code.
 
 use crate::context::{Context, Round};
 use crate::float::{Digits, Float, INLINE, Kind};
@@ -340,6 +340,7 @@ pub(crate) fn multiply<const N: usize>(
         return crate::multiply::multiply_any(out, a, b, c);
     };
     let [low, mut digits] = product(x, y);
+    // A bit that moves into `next` counts here, too. With it, `next` is neither 0 nor a half, so nothing changes.
     let is_more = low[..N - 1].iter().fold(0, |any, &digit| any | digit) != 0;
     let mut next = low[N - 1];
     // The product of two fractions from 1/2 to 1 is at least 1/4.

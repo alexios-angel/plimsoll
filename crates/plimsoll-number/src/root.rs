@@ -120,8 +120,8 @@ fn even_digits(a: Part<'_>, count: usize, c: &Context) -> Result<(Memory<u64>, b
     square.extend_from_slice(used);
     let mut is_cut = cut.iter().any(|&digit| digit != 0);
     if a.exponent & 1 == 1 {
+        // The lowest bit falls off.
         is_cut |= square[0] & 1 == 1;
-        // Without a cut and without zeros below, the last bit would be lost.
         plimsoll_digits::shift_right(&mut square, 1);
     }
     Ok((square, is_cut))

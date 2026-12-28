@@ -84,7 +84,6 @@ pub(crate) fn fuse<const N: usize>(
     let last = top - N;
     let below = product[last - 1];
     let next = shift_up(product[last], below, shift);
-    // What `next` has already may count again, because this only says that something isn't zero.
     let is_more = below << shift != 0 || product[..last - 1].iter().any(|&digit| digit != 0);
     let exponent =
         exponent.max(z.exponent) + (64 * (top as i64 + 1 - size as i64) - i64::from(shift));

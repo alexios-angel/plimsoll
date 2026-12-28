@@ -129,7 +129,7 @@ fn pick(a: &Float, b: &Float, wanted: Ordering, c: &mut Context) -> Result<(Floa
     crate::convert::round(picked, c)
 }
 
-/// `a - b` if `a` is larger, and +0 if not. The direction follows.
+/// `a - b` if `a` is larger, and +0 if not, and the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, dim};

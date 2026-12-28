@@ -12,7 +12,7 @@ use std::cmp::Ordering::{self, Equal};
 pub enum Whole {
     /// In one of the usual ways. `Round::Down` gives the floor, for example.
     By(Round),
-    /// To the nearest, and halves away from zero, as at school.
+    /// To the nearest one, and halves away from zero, like C's `round`.
     HalfAway,
 }
 
@@ -33,7 +33,7 @@ pub fn to_whole(x: &Float, how: Whole, c: &mut Context) -> Result<(Float, Orderi
     Ok((out, direction))
 }
 
-/// The same, written into a number that exists already.
+/// `x`, rounded like [`to_whole`] does and written into a number that exists already. Gives the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, Round, Whole, to_whole_to};
@@ -106,7 +106,7 @@ fn bit_after(digits: &[u64], kept: u64) -> bool {
 }
 
 /// Rounds to a whole number of any length first, and then to the precision and with the rounding of the
-/// context.
+/// context. The direction is that of the second rounding only, as for MPFR's `mpfr_rint_round` and its relatives.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, Whole, to_whole_first};

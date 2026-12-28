@@ -228,7 +228,7 @@ impl Context {
 }
 
 /// Whether a result rounds in the same way as the exact one, which is larger by less than `error` units of the
-/// second digit. The exact one may then not be a number of `precision` bits, and not be halfway between two.
+/// second digit. If so, the exact one is neither a number of `precision` bits nor halfway between two.
 ///
 /// There are at least two digits more than the result has. If the highest one is 0, this gives up.
 pub(crate) fn is_settled(digits: &[u64], precision: u64, error: u64) -> bool {
@@ -320,8 +320,9 @@ fn round_digits(
     (direction(true, is_negative), carry)
 }
 
-/// Rounds a result once more as if the smallest exponents of the context were those of subnormal numbers,
-/// which have fewer bits. `direction` is how the result was rounded so far. The new direction follows.
+/// Rounds a result once more as if the smallest exponents of the context were those of subnormal numbers, which have
+/// fewer bits. `direction` is how the result was rounded so far, and the context must still have the rounding with
+/// which it was computed. Gives the number and the direction that belongs to both roundings together.
 ///
 /// With the precision and the exponent range of an IEEE format, this gives the results of that format. If rounding
 /// leads beyond the largest exponent, the number overflows as usual, which MPFR leaves undefined.
@@ -363,7 +364,7 @@ pub fn subnormalize(x: &Float, direction: Ordering, c: &mut Context) -> Result<(
 }
 
 /// Looks at the exponent of a number that was rounded in this direction with a wider exponent range, and
-/// gives what the range of the context makes of it.
+/// gives what the range of the context makes of it. The context must have the rounding with which `x` was computed.
 ///
 /// ```
 /// use plimsoll_number::{Context, ExponentRange, Float, check_range};

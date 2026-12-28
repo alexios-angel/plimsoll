@@ -1,5 +1,6 @@
 //! What a call needs to know besides its operands: precision, rounding, exponent range and limits. It also
-//! collects the flags. MPFR keeps all of this in global variables. Here it belongs to the caller.
+//! collects the flags. In MPFR, the exponent range, the flags and the defaults are global or belong to a thread. Here
+//! they belong to the caller.
 
 use crate::float::digits_for;
 use plimsoll_base::{Error, Limits, Memory, Result, Stop};

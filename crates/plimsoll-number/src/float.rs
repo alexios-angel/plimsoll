@@ -160,9 +160,11 @@ impl Float {
         Float::special(Kind::Zero, is_negative, 1)
     }
 
-    /// Exactly the whole number with these digits, the lowest first, times 2^exponent.
+    /// Exactly the whole number with these digits, the lowest first, times 2^exponent. Its precision is 64 bits for
+    /// each digit, not counting zeros at the top.
     ///
-    /// It fails if there is not enough memory, or if the exponent is outside of [`ExponentRange::WIDEST`].
+    /// It fails if there is not enough memory, or if the exponent of the result is outside of
+    /// [`ExponentRange::WIDEST`].
     ///
     /// ```
     /// use plimsoll_number::{Float, Round};
@@ -195,7 +197,7 @@ impl Float {
         Ok(result)
     }
 
-    /// What it is.
+    /// Whether it is regular, zero, infinite or NaN.
     ///
     /// ```
     /// use plimsoll_number::{Float, Kind};
@@ -273,7 +275,9 @@ impl Float {
         self.is_negative
     }
 
-    /// How many bits it has.
+    /// How many bits it has. For a result, that is the precision of the context, even if the last bits are zeros.
+    /// Zeros, infinities and NaN have a precision, too, which is 1 for [`Float::zero`], [`Float::infinity`] and
+    /// [`Float::nan`].
     ///
     /// ```
     /// use plimsoll_number::{Context, Float, sqrt};

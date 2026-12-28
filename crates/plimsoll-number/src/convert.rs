@@ -22,7 +22,7 @@ pub fn round(x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     Ok((out, direction))
 }
 
-/// The same, written into a number that exists already.
+/// `x`, rounded to the precision of the context and written into a number that exists already. Gives the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, round_to};
@@ -187,7 +187,7 @@ pub fn from_integer(
     Ok((out, direction))
 }
 
-/// The same, written into a number that exists already.
+/// A whole number times 2^exponent, rounded and written into a number that exists already. Gives the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, from_integer_to};
@@ -230,7 +230,8 @@ pub fn to_integer(x: &Float, c: &mut Context) -> Result<(Integer, Ordering)> {
     Ok((out, direction))
 }
 
-/// The same, written into a whole number that exists already. After an error it is zero.
+/// `x`, rounded to a whole number like [`to_integer`] does and written into one that exists already. Gives the
+/// direction. After an error, the whole number is zero.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, to_integer_to};
@@ -245,7 +246,7 @@ pub fn to_integer_to(out: &mut Integer, x: &Float, c: &mut Context) -> Result<Or
     whole.clear();
     if !x.is_finite() {
         c.flags.range = true;
-        return Err(Error::invalid("NaN and infinities are no whole numbers"));
+        return Err(Error::invalid("NaN and infinities are not whole numbers"));
     }
     if x.is_zero() {
         return Ok(Equal);
@@ -323,7 +324,7 @@ fn first_bit_below(digits: &[u64], count: u64) -> (bool, bool) {
 pub fn to_integer_and_exponent(x: &Float, c: &mut Context) -> Result<(Integer, i64)> {
     if !x.is_finite() {
         c.flags.range = true;
-        return Err(Error::invalid("NaN and infinities are no whole numbers"));
+        return Err(Error::invalid("NaN and infinities are not whole numbers"));
     }
     if x.is_zero() {
         return Ok(((false, Vec::new()), c.exponents.min()));
@@ -355,7 +356,7 @@ pub fn from_fraction(
     Ok((out, direction))
 }
 
-/// The same, written into a number that exists already.
+/// A fraction of two whole numbers, rounded and written into a number that exists already. Gives the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, from_fraction_to};
@@ -398,7 +399,7 @@ pub fn to_fraction(x: &Float, c: &mut Context) -> Result<Ratio> {
     Ok(out)
 }
 
-/// The same, written into a fraction that exists already. After an error it is 0/1.
+/// The fraction that is exactly `x`, written into one that exists already. After an error, that one is 0/1.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, to_fraction_to};
@@ -414,7 +415,7 @@ pub fn to_fraction_to(out: &mut Ratio, x: &Float, c: &mut Context) -> Result<()>
     out.2.push(1);
     if !x.is_finite() {
         c.flags.range = true;
-        return Err(Error::invalid("NaN and infinities are no fractions"));
+        return Err(Error::invalid("NaN and infinities are not fractions"));
     }
     if x.is_zero() {
         return Ok(());
@@ -455,7 +456,7 @@ fn fill_fraction(
 
 macro_rules! to_small {
     ($($name:ident $fits:ident $kind:ident)*) => { $(
-        #[doc = concat!("A whole number of the type `", stringify!($kind), "`.")]
+        #[doc = concat!("The number as an `", stringify!($kind), "`, rounded to a whole number as the context says.")]
         ///
         /// A number that is too large gives the largest or the smallest one of the type, and NaN gives 0.
         /// Both raise the range flag.
@@ -555,7 +556,7 @@ pub fn from_f64(x: f64, c: &mut Context) -> Result<(Float, Ordering)> {
     Ok((out, direction))
 }
 
-/// The same, written into a number that exists already.
+/// A double, rounded and written into a number that exists already. Gives the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, from_f64_to};

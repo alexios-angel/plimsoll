@@ -116,7 +116,7 @@ struct Seen {
     zero: [bool; 2],
     /// The largest exponent of a regular number.
     highest: i64,
-    /// The smallest exponent of a lowest digit. The smallest of all words says that it may be even smaller.
+    /// The smallest exponent of a lowest digit. `i64::MIN` says that the real one may not fit into a word.
     lowest: i64,
 }
 

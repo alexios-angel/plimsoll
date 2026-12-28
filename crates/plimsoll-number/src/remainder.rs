@@ -25,7 +25,7 @@ pub fn fmod(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> 
     Ok((rest, direction))
 }
 
-/// The same, with the lowest 63 bits of the quotient in between, which have the sign of the quotient.
+/// Like [`fmod`]: the remainder, the lowest 63 bits of the quotient with its sign, and the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, fmod_quotient};
@@ -50,7 +50,7 @@ pub fn remainder(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Orderi
     Ok((rest, direction))
 }
 
-/// The same, with the lowest 63 bits of the quotient in between, which have the sign of the quotient.
+/// Like [`remainder`]: the remainder, the lowest 63 bits of the quotient with its sign, and the direction.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, remainder_quotient};
@@ -112,7 +112,7 @@ fn product(a: &[u64], b: &[u64], limits: &Limits) -> Result<Memory<u64>> {
 
 /// `2^exponent` modulo a number.
 fn power_modulo(exponent: u64, modulus: &[u64], limits: &Limits) -> Result<Memory<u64>> {
-    // The first bits of the exponent give a power that is hardly longer than the modulus.
+    // The first bits of the exponent give a power that is at most about twice as long as the modulus.
     let mut left = 0;
     while exponent >> left > 2 * bits(modulus) as u64 {
         left += 1;
@@ -162,7 +162,7 @@ fn remainder_with(
         let direction = c.not_a_number(&mut out)?;
         return Ok((out, 0, direction));
     }
-    // A size of x below a quarter of y gives the quotient 0. This keeps the numbers below short.
+    // Here x is less than half of y in size, so the quotient is 0. This keeps the numbers below short.
     if x.is_zero() || y.kind == Kind::Infinite || x.exponent < y.exponent - 1 {
         let (rest, direction) = crate::convert::round(x, c)?;
         return Ok((rest, 0, direction));
