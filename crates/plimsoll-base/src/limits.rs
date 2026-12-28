@@ -63,7 +63,8 @@ pub struct Limits {
     /// The bytes that are allowed, and those that are taken right now.
     memory: Option<(usize, Arc<AtomicUsize>)>,
     interrupt: Option<Interrupt>,
-    /// It is there from the first long list on.
+    /// Copies share it. With a limit on memory it is there from the start, because what it holds counts for all of
+    /// them. Otherwise it is there from the first long list on.
     kept: OnceLock<Arc<Kept>>,
 }
 
@@ -104,10 +105,12 @@ impl Limits {
     /// assert!(Limits::none().with_seconds(-1.0).is_err());
     /// ```
     pub fn with_seconds(mut self, seconds: f64) -> Result<Limits> {
-        let time = Duration::try_from_secs_f64(seconds)
-            .map_err(|_| Error::invalid(format!("{seconds} is no number of seconds")))?;
+        if seconds.is_nan() || seconds < 0.0 {
+            return Err(Error::invalid(format!("{seconds} is not a valid number of seconds")));
+        }
         // A time that is too far away for the clock is no limit.
-        self.deadline = Instant::now().checked_add(time);
+        let time = Duration::try_from_secs_f64(seconds).ok();
+        self.deadline = time.and_then(|time| Instant::now().checked_add(time));
         Ok(self)
     }
 
@@ -123,7 +126,7 @@ impl Limits {
     #[must_use]
     pub fn with_bytes(mut self, bytes: usize) -> Limits {
         self.memory = Some((bytes, Arc::new(AtomicUsize::new(0))));
-        self.kept = OnceLock::new();
+        self.kept = OnceLock::from(Arc::default());
         self
     }
 
@@ -248,8 +251,9 @@ impl Limits {
         Ok(list)
     }
 
-    /// The same for a list that can't be used again, because the caller gets it as a result, or because it has borrowed
-    /// things in it. It counts for as long as the second part of the answer lives.
+    /// An empty list like that of [`Limits::list`], but one whose memory isn't kept for the next, because the caller
+    /// gets it as a result, or because it has borrowed things in it. It counts for as long as the second part of the
+    /// answer lives.
     ///
     /// ```
     /// use plimsoll_base::Limits;
@@ -321,7 +325,11 @@ impl Kept {
     /// Says whether there was one.
     fn drop_oldest(&self) -> bool {
         let mut lists = self.lists();
-        !lists.is_empty() && lists.remove(0).bytes > 0
+        let is_there = !lists.is_empty();
+        if is_there {
+            lists.remove(0);
+        }
+        is_there
     }
 }
 
@@ -435,8 +443,12 @@ mod tests {
 
     #[test]
     fn a_time_that_never_comes_is_no_limit() {
-        assert!(Limits::none().with_seconds(1e18).unwrap().check().is_ok());
-        assert!(Limits::none().with_seconds(f64::NAN).is_err());
+        for seconds in [1e18, 1e300, f64::INFINITY] {
+            assert!(Limits::none().with_seconds(seconds).unwrap().check().is_ok());
+        }
+        for seconds in [f64::NAN, -1.0, f64::NEG_INFINITY] {
+            assert!(Limits::none().with_seconds(seconds).is_err());
+        }
     }
 
     #[test]
@@ -492,6 +504,16 @@ mod tests {
         assert!(copy.room(6 * SMALLEST).is_err());
         assert!(copy.room(usize::MAX).is_err());
         assert!(copy.room(4 * SMALLEST).is_ok());
+    }
+
+    /// What one copy has kept counts for all of them, so all must be able to free it. That was once wrong for copies
+    /// that were made before the first long list.
+    #[test]
+    fn a_copy_frees_what_another_one_has_kept() {
+        let limits = Limits::none().with_bytes(10 * SMALLEST);
+        let copy = limits.clone();
+        drop(limits.list::<u8>(8 * SMALLEST).unwrap());
+        assert!(copy.list::<u8>(9 * SMALLEST).is_ok());
     }
 
     #[test]
