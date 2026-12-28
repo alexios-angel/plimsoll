@@ -33,8 +33,8 @@ test = "plimsoll-base --lib"
 [[break]]
 why = "memory that is kept for later has no room to give back"
 file = "crates/plimsoll-base/src/limits.rs"
-old = "        !lists.is_empty() && lists.remove(0).bytes > 0"
-new = "        lists.is_empty() && lists.remove(0).bytes > 0"
+old = "        let is_there = !lists.is_empty();"
+new = "        let is_there = false && !lists.is_empty();"
 test = "plimsoll-base --lib"
 
 [[break]]
@@ -128,8 +128,8 @@ test = "plimsoll-digits --lib"
 [[break]]
 why = "the transform is trusted with coefficients that are too long"
 file = "crates/plimsoll-digits/src/convolution.rs"
-old = "(36 * steps + 21) * (4 * fours as u64 + 2);"
-new = "(36 * steps + 21) * 2;"
+old = "(36 * steps + 21) * (32 * both as u64 / width as u64 + 3) <"
+new = "(36 * steps + 21) * 3 <"
 test = "plimsoll-digits --lib"
 
 [[break]]
@@ -459,8 +459,8 @@ test = "plimsoll-number"
 [[break]]
 why = "a fraction is not in lowest terms"
 file = "crates/plimsoll-number/src/convert.rs"
-old = "    let zeros = 64 * digits.len() as u64 - x.min_precision();"
-new = "    let zeros = (64 * digits.len() as u64 - x.min_precision()).saturating_sub(1);"
+old = "    let zeros = zeros_at_the_end(digits);"
+new = "    let zeros = zeros_at_the_end(digits).saturating_sub(1);"
 test = "plimsoll-number"
 
 [[break]]
@@ -760,3 +760,178 @@ file = "tools/wheels.py"
 old = '    with zipfile.ZipFile(newer) as second:'
 new = '    with zipfile.ZipFile(plain) as second:'
 test = "pytest tests/test_wheels.py"
+
+[[break]]
+why = "a copy of the limits can't free the memory that another copy keeps"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "        self.kept = OnceLock::from(Arc::default());"
+new = "        self.kept = OnceLock::new();"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "a negative time is no limit"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "if seconds.is_nan() || seconds < 0.0 {"
+new = "if seconds.is_nan() {"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "the remainder of a long product is trusted like a whole product"
+file = "crates/plimsoll-digits/src/convolution.rs"
+old = "Shape::new(digits, number.len() + other)?"
+new = "Shape::new(digits, digits)?"
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "numbers to the base 1 are not refused"
+file = "crates/plimsoll-digits/src/radix.rs"
+old = "        if base < 2 {"
+new = "        if base < 1 {"
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "a fraction is only half written after an error"
+file = "crates/plimsoll-number/src/convert.rs"
+old = """
+    if done.is_err() {
+        out.1.clear();"""
+new = "    if done.is_err() {"
+test = "plimsoll-number --test found"
+
+[[break]]
+why = "zeros at the top of a whole number make it overflow"
+file = "crates/plimsoll-number/src/convert.rs"
+old = "clamp(exponent.saturating_sub(zeros)) + zeros"
+new = "clamp(exponent)"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "a number has too few digits after an error"
+file = "crates/plimsoll-number/src/float.rs"
+old = """
+            self.set_special(Kind::Zero, false, 1);
+            return Err(error);"""
+new = "            return Err(error);"
+test = "plimsoll-number --test anything"
+
+[[break]]
+why = "infinity has a precision of 0"
+file = "crates/plimsoll-number/src/round.rs"
+old = """
+        if self.precision == 0 {
+            return Err(no_precision());
+        }
+        out.set_special(kind"""
+new = "        out.set_special(kind"
+test = "plimsoll-number --test found"
+
+[[break]]
+why = "a step on the way to a result may not leave the widest range"
+file = "crates/plimsoll-number/src/context.rs"
+old = "        inner.exponents = ExponentRange::STEPS;"
+new = "        inner.exponents = ExponentRange::WIDEST;"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "the exponent of a sum has no room for a carry"
+file = "crates/plimsoll-number/src/sum.rs"
+old = "saturating_add(64 * digits.len() as i64).min(i64::MAX - 1);"
+new = "saturating_add(64 * digits.len() as i64);"
+test = "plimsoll-number --test extreme"
+
+[[break]]
+why = "infinity looks like a number to the base 30"
+file = "crates/plimsoll-number/src/text.rs"
+old = "plain(if base > 16 {"
+new = "plain(if base > 36 {"
+test = "plimsoll-number --test text"
+
+[[break]]
+why = "NaN is written with a sign"
+file = "crates/plimsoll-number/src/text.rs"
+old = '''Text { is_negative: false, ..word("nan") }'''
+new = '''word("nan")'''
+test = "plimsoll-number --test text"
+
+[[break]]
+why = "the number of places for a precision comes from a double alone"
+file = "crates/plimsoll-number/src/text.rs"
+old = "    let error = 2e-15 * quotient;"
+new = "    let error = 0.0 * quotient;"
+test = "plimsoll-number --test text"
+
+[[break]]
+why = "a number with a large error counts as nearly exact"
+file = "crates/plimsoll-number/src/approximation.rs"
+old = "        _ => UNKNOWN,"
+new = "        sum => sum.saturating_add(1),"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "a product of zero and infinity is zero in a fused sum"
+file = "crates/plimsoll-number/src/multiply.rs"
+old = "(Nan, _) | (_, Nan) | (Infinite, Zero) | (Zero, Infinite) => Nan,"
+new = "(Nan, _) | (_, Nan) => Nan,"
+test = "plimsoll-number"
+
+[[break]]
+why = "a time limit doesn't count for many short calculations"
+file = "crates/plimsoll-py/src/context.rs"
+old = '            c.limits.check().map_err(Failure)?;'
+new = ''
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a copy of a context forgets the flags"
+file = "crates/plimsoll-py/src/context.rs"
+old = '        self.flags.store(flags, Relaxed);'
+new = '        let _ = flags;'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "pickle forgets how a number was rounded"
+file = "crates/plimsoll-py/src/context.rs"
+old = 'direction.cmp(&0)'
+new = 'direction.cmp(&direction)'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a remainder takes numbers of different contexts"
+file = "crates/plimsoll-py/src/number.rs"
+old = '.is_ok_and(|other| !other.get().context.is(context))'
+new = '.is_ok_and(|_| false)'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a negative limit on memory counts as none at all"
+file = "crates/plimsoll-py/src/work.rs"
+old = 'size.is_nan() || size < 0.0'
+new = 'size.is_nan()'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "hard questions about a number and an integer are not hard"
+file = "crates/plimsoll-bench/src/hard.rs"
+old = '''"mul_ui" | "mul_si" | "mul_d" | "mul_q" => (&goal, &other, div),'''
+new = '''"mul_ui" | "mul_si" | "mul_d" | "mul_q" => (&goal, &other, mul),'''
+test = "plimsoll-bench"
+
+[[break]]
+why = "numbers are not close to a text of so many digits"
+file = "crates/plimsoll-bench/src/hard.rs"
+old = """
+        _ => x,
+    };
+    beside(random, &x)"""
+new = """
+        _ => regular(random, bits),
+    };
+    beside(random, &x)"""
+test = "plimsoll-bench"
+
+[[break]]
+why = "a comparison leaves out unknown functions without a word"
+file = "crates/plimsoll-bench/src/bin/compare.rs"
+old = '''names.split(',').map(place).collect::<Result<_, _>>()?'''
+new = '''names.split(',').filter_map(|name| place(name).ok()).collect()'''
+test = "plimsoll-bench"
