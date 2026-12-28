@@ -640,8 +640,17 @@ tuning, and none is ever changed or removed.
 ./bench mul to_decimal --setting small
 ```
 
-Both run MPFR in a [podman](https://podman.io) image, which the first run of `./bench` makes in about
-ten minutes.
+**Other platforms.** `./platforms` runs the tests on everything that this machine can imitate, and on
+Windows if it is started inside of it. Each platform answers the same 100,000 random questions, and the
+hash of all answers has to be the same everywhere.
+
+```sh
+./platforms
+./platforms aarch64 windows
+```
+
+All three use [podman](https://podman.io) images: one with MPFR, which the first run of `./bench` makes in
+about ten minutes, and one with compilers and emulators, which `./platforms` makes.
 
 ## 📜 Licence and thanks
 

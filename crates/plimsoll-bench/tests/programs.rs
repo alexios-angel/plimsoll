@@ -2,8 +2,11 @@
 
 use std::process::{Command, Output};
 
+/// Runs a program. For another processor, `./platforms` says in EMULATOR what has to start it.
 fn run(program: &str, arguments: &[&str]) -> Output {
-    Command::new(program).args(arguments).output().unwrap()
+    let emulator = std::env::var("EMULATOR").unwrap_or_default();
+    let mut words = emulator.split_whitespace().chain([program]);
+    Command::new(words.next().unwrap()).args(words).args(arguments).output().unwrap()
 }
 
 fn printed(output: &Output) -> String {
