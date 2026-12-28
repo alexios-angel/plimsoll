@@ -6,7 +6,9 @@ General Public License (LGPL) as published by the Free Software Foundation; eith
 License, or (at your option) any later version. See COPYING.LESSER and COPYING.
 
 A file with code from another project keeps that project's copyright lines and says what was changed.
-These are the files, and where their code comes from:
+These are the files, and where their code comes from. Sorrel, Ferrule and Zorn are other projects of the
+author: a computer algebra system, which has not been published yet, https://github.com/alexios-angel/ferrule
+and https://github.com/alexios-angel/zorn.
 
   crates/plimsoll-base/src/*.rs       Sorrel, crates/sorrel-base/src (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/{basic,divide,multiply}.rs
@@ -14,16 +16,23 @@ These are the files, and where their code comes from:
   crates/plimsoll-digits/src/divisor.rs
                                       Sorrel, crates/sorrel-word/src/modulus.rs (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/root.rs  GMP, mpn/generic/sqrtrem.c (LGPL-3.0-or-later)
-  crates/plimsoll-digits/src/fixed.rs MPFR, src/invsqrt_limb.h and src/div.c (LGPL-3.0-or-later)
+  crates/plimsoll-digits/src/fixed.rs MPFR, src/invsqrt_limb.h, src/div.c and src/sqrt.c
+                                      (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/rows_x86.rs
                                       GMP, mpn/x86_64/alderlake/addmul_1.asm and submul_1.asm
                                       (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/square_x86.rs
                                       GMP, mpn/x86_64/coreibwl/sqr_basecase.asm (LGPL-3.0-or-later)
-  crates/plimsoll-py/src/{arrays,read,work,write}.rs
+  crates/plimsoll-py/src/{arrays,processor,read,work,write}.rs
                                       Sorrel, crates/sorrel-py/src (LGPL-3.0-or-later)
-  bench                               Sorrel, bench (LGPL-3.0-or-later)
+  python/plimsoll/_choice.py          Sorrel, python/sorrel/_choice.py (LGPL-3.0-or-later)
+  bench, platforms                    Sorrel, the same names (LGPL-3.0-or-later)
   benchmarks/{inside,calls}.py        Sorrel, benchmarks (LGPL-3.0-or-later)
+  benchmarks/judges/{Containerfile,build,libraries.sh}
+                                      Sorrel, benchmarks/judges (LGPL-3.0-or-later)
+  tools/{wheels,windows}.py, tools/platforms/*
+                                      Sorrel, tools (LGPL-3.0-or-later)
+  tests/test_wheels.py                Sorrel, tests/test_wheels.py (LGPL-3.0-or-later)
   tests/break.py                      Ferrule, tests/break.py and tests/repository.py
                                       (Apache-2.0 WITH LLVM-exception)
   tests/test_crates.py                Zorn, tests/test_crates.py

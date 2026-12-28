@@ -3,6 +3,9 @@
 #
 # Each one is built twice: `best` for the processor that builds the image, and `small` for any
 # x86-64 processor, which is how a cheap or old machine is imitated.
+#
+# This file, `build` and `libraries.sh` are from Sorrel, benchmarks/judges (Alexios Angel, 2026,
+# LGPL-3.0-or-later), with other programs.
 FROM docker.io/library/gcc:15 AS build
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends m4 > /dev/null
 WORKDIR /src
