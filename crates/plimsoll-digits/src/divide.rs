@@ -415,6 +415,7 @@ fn quotient_part(
     quotient_part(low, &mut rest[skip..=n + half], &divisor[skip..], top, limits)
 }
 
+#[inline(never)]
 fn quotient_by_digits(quotient: &mut [u64], rest: &mut [u64], divisor: &[u64], top: TopTwo) {
     let n = quotient.len();
     let rest = &mut rest[n - 1..];
