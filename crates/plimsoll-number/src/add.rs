@@ -260,7 +260,7 @@ fn add_equal(
         combine_shifted::<true>(digits, a.digits, kept, shift, is_borrow);
         let shift = digits[count - 1].leading_zeros();
         if shift == 64 {
-            // More than a digit has cancelled out, or everything. What was written so far is no number.
+            // More than a digit has cancelled out, or everything. What was written so far is not a number.
             out.set_special(Kind::Zero, false, 1);
             return Ok(None);
         }

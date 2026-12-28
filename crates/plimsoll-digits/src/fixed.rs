@@ -475,7 +475,7 @@ fn following<const N: usize>(
         (_, borrow) = digit.borrowing_sub(whole[i], borrow);
     }
     let is_half = bit != 0 || !borrow;
-    // (root + 1/2)^2 is no whole number, so if exactly the root is left, that is less than a half.
+    // (root + 1/2)^2 is not a whole number, so if exactly the root is left, that is less than a half.
     let is_middle = is_equal && bit == 0;
     if is_quotient {
         u64::from(is_half) << 63 | u64::from(any != 0 && !is_middle)

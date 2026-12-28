@@ -205,7 +205,7 @@ fn inverse_root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<O
     Ok(direction)
 }
 
-/// `1 / sqrt(a)` from a quotient and a root that are rounded down, for an a that is no power of 4.
+/// `1 / sqrt(a)` from a quotient and a root that are rounded down, for an a that is not a power of 4.
 fn exact_inverse_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
     // Let f be the fraction from 1/4 to 1 that is left when the exponent is even. With n digits for the
     // root, take the root of q = floor(2^(128n - 2) / f), which is below 2^128n. Rounding down twice is

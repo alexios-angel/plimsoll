@@ -36,7 +36,7 @@ pub struct Context {
 
 pub(crate) type Answer<'py> = PyResult<Bound<'py, PyAny>>;
 
-/// The same, or nothing if something that was given is no number.
+/// The same, or nothing if something that was given is not a number.
 pub(crate) type Found<'py> = PyResult<Option<Bound<'py, PyAny>>>;
 
 /// Writes what the library makes of numbers that are known exactly, and gives the direction.

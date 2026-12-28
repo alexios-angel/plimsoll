@@ -144,7 +144,7 @@ pub fn digits_needed(precision: u64, base: u8) -> Result<usize> {
     usize::try_from(count + 1).map_err(|_| Error::Stopped(Stop::Memory))
 }
 
-/// The smallest count for which base^count is above 2^bits, if the base is no power of two.
+/// The smallest count for which base^count is above 2^bits, if the base is not a power of two.
 fn places_above(bits: u64, base: u8) -> Result<u64> {
     let quotient = bits as f64 / f64::from(base).log2();
     // The double is right to about 2^-51 of its size. Nearly always, both ends of that give the same count. Close to a

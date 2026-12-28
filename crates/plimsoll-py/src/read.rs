@@ -78,7 +78,7 @@ fn read_other<'a>(object: &Bound<'_, PyAny>) -> PyResult<Option<Exact<'a>>> {
     }
     match object.call_method0("as_integer_ratio") {
         Ok(ratio) => read_ratio(&ratio).map(Some),
-        // NaN and infinities are no fractions.
+        // NaN and infinities are not fractions.
         Err(error) => match object.extract::<f64>() {
             Ok(x) if !x.is_finite() => made(x.into()),
             _ => Err(error),
