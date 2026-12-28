@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer commit makes the check of an older one pointless.
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
