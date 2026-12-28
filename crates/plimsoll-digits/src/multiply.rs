@@ -27,6 +27,14 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
         by_digits(out, a, b);
         return Ok(());
     }
+    // Powers of ten and short numbers with many digits end in zeros.
+    let zeros = |x: &[u64]| x.iter().take_while(|&&digit| digit == 0).count();
+    let (a_zeros, b_zeros) = (zeros(a), zeros(b));
+    if a_zeros + b_zeros > 0 {
+        let (low, out) = out.split_at_mut(a_zeros + b_zeros);
+        low.fill(0);
+        return multiply(out, &a[a_zeros..], &b[b_zeros..], limits);
+    }
     // Two of a kind are done as they are. A long number is cut into pieces as long as the short one,
     // unless the transform can take it whole.
     if b.len() >= TRANSFORM && a.len() <= 4 * b.len() {

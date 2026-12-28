@@ -177,3 +177,24 @@ file = "crates/plimsoll-number/src/root.rs"
 old = "is_settled(digits, c.precision, 4)"
 new = "is_settled(digits, c.precision, 0)"
 test = "plimsoll-number --lib"
+
+[[break]]
+why = "the upper half of a long fraction keeps a carry that got lost"
+file = "crates/plimsoll-digits/src/radix.rs"
+old = "if rest.checked_add(error).is_none() && is_small {"
+new = "if rest.checked_add(error).is_none() && is_small && limits.check().is_err() {"
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "places are read from a fraction of the chunk that is too small"
+file = "crates/plimsoll-digits/src/radix.rs"
+old = "let mut fraction = value.div_rem_wide(chunk, 0).0 + 1;"
+new = "let mut fraction = value.div_rem_wide(chunk, 0).0;"
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "eight places are joined in the wrong order"
+file = "crates/plimsoll-digits/src/radix.rs"
+old = "(eight & PAIRS) * two + (eight >> 16 & PAIRS)"
+new = "(eight >> 16 & PAIRS) * two + (eight & PAIRS)"
+test = "plimsoll-digits --lib"

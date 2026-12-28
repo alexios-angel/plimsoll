@@ -1,19 +1,30 @@
-//! Numbers as text to any base from 2 to 256. Long ones are cut in two at a power of the base, again and
-//! again.
+//! Numbers as text to any base from 2 to 255.
 //!
-//! From Sorrel, crates/sorrel-int/src/digits/decimal.rs (Alexios Angel, 2026, LGPL-3.0-or-later), for
-//! other bases than ten, and for places that are numbers instead of characters.
+//! **Writing** starts from a fraction. Each time it is multiplied with a power of the base, the next places come out in
+//! front of the point, so nothing has to be divided. A long fraction is cut in two: its upper digits are enough for the
+//! first half of the places, and one product gives the fraction for the second half. This is after Bouvier and
+//! Zimmermann, "Division-Free Binary-to-Decimal Conversion", IEEE Transactions on Computers 63 (2014).
+//!
+//! **Reading** goes the other way, with whole numbers: the upper half times a power of the base, plus the lower half.
+//!
+//! In the comments, B is 2^64.
 
 use crate::Modulus;
-use crate::basic::{add_to, trim, trim_list};
-use crate::divide::Divisor;
-use crate::multiply::{multiply, square};
-use plimsoll_base::{Limits, Result};
+use crate::basic::{add_to, bits, multiply_in_place, shift_left, trim, trim_list};
+use crate::divide::divide;
+use crate::multiply::{TRANSFORM, multiply, square};
+use plimsoll_base::{Error, Limits, Result};
 
-/// Numbers of up to this many digits are converted digit by digit.
-const SHORT: usize = 24;
+/// So many chunks are written or read one after the other.
+const SHORT_WRITE: usize = 100;
+const SHORT_READ: usize = 24;
+/// A fraction has so many digits more than chunks.
+const GUARD: usize = 2;
+/// How many units of its last digit a fraction can lose on the way. Each chunk costs one unit at most, and so does each
+/// cut in two, of which there are fewer than 64.
+const LOSS: u64 = 1 << 10;
 
-/// The largest power of the base in one digit, and its exponent.
+/// The largest power of the base in one digit.
 #[derive(Clone, Copy)]
 struct Chunk {
     value: u64,
@@ -21,102 +32,199 @@ struct Chunk {
     base: u64,
 }
 
-impl Chunk {
-    fn new(base: u8) -> Chunk {
-        let base = u64::from(base.max(2));
-        let (mut value, mut places) = (base, 1);
-        while let Some(next) = value.checked_mul(base) {
+/// The chunk for each base.
+const CHUNKS: [Chunk; 256] = {
+    let mut chunks = [Chunk { value: 0, places: 0, base: 0 }; 256];
+    let mut base = 0;
+    while base < 256 {
+        // There are no numbers to the bases 0 and 1, so those count as 2.
+        let own = if base < 2 { 2 } else { base as u64 };
+        let (mut value, mut places) = (own, 1);
+        while let Some(next) = value.checked_mul(own) {
             value = next;
             places += 1;
         }
-        Chunk { value, places, base }
+        chunks[base] = Chunk { value, places, base: own };
+        base += 1;
+    }
+    chunks
+};
+
+/// chunk^chunks = digits * B^zeros
+struct Power {
+    chunks: usize,
+    digits: Vec<u64>,
+    zeros: usize,
+}
+
+/// The first places of a fraction, and what is left of it.
+pub struct Places {
+    /// The places as numbers.
+    pub places: Vec<u8>,
+    /// What follows after them, times 2^128.
+    pub rest: u128,
+    /// The rest may be too small by less than this. It is below 2^128 in any case.
+    pub error: u128,
+}
+
+impl Power {
+    /// The digits after the point of x / B^n * power, for the n digits of x. Those before it are not computed.
+    fn fraction_of_product(&self, x: &[u64], limits: &Limits) -> Result<Vec<u64>> {
+        // The zeros move the point down.
+        let point = x.len() - self.zeros;
+        let (x, digits) = (&x[..point], &self.digits[..]);
+        if digits.len() >= TRANSFORM {
+            let mut product = vec![0; point + digits.len()];
+            multiply(&mut product, x, digits, limits)?;
+            product.truncate(point);
+            return Ok(product);
+        }
+        let (mut product, mut part) = (vec![0; point], vec![0; 2 * digits.len()]);
+        for (i, piece) in x.chunks(digits.len()).enumerate() {
+            let sum = &mut product[i * digits.len()..];
+            let digits = &digits[..digits.len().min(sum.len())];
+            let part = &mut part[..piece.len() + digits.len()];
+            multiply(part, piece, digits, limits)?;
+            let used = part.len().min(sum.len());
+            add_to(sum, &part[..used]);
+        }
+        Ok(product)
+    }
+}
+
+impl Chunk {
+    fn new(base: u8) -> Chunk {
+        CHUNKS[usize::from(base)]
     }
 
-    /// The powers chunk^(SHORT / 2 * 2^k), as long as they have at most this many digits.
-    fn powers(self, digits: usize, limits: &Limits) -> Result<Vec<Vec<u64>>> {
-        let mut chunks = vec![0; SHORT / 2];
-        chunks.push(1);
-        let mut power = self.read_short(&chunks);
-        trim_list(&mut power);
+    /// The powers that so many chunks are cut at: `first`, twice that, and so on, each less than all of them. No more
+    /// than `short` chunks are left between two cuts.
+    fn powers(&self, chunks: usize, short: usize, limits: &Limits) -> Result<Vec<Power>> {
+        let levels = (0..).find(|&levels| chunks.div_ceil(1 << levels) <= short).unwrap_or(0);
+        let first = chunks.div_ceil(1 << levels);
         let mut list = Vec::new();
-        while power.len() <= digits {
-            let mut next = vec![0; 2 * power.len()];
-            square(&mut next, &power, limits)?;
-            trim_list(&mut next);
-            list.push(std::mem::replace(&mut power, next));
+        for _ in 0..levels {
+            list.push(self.next_power(list.last(), first, limits)?);
         }
         Ok(list)
     }
 
-    /// Appends at least so many places, with zeros in front.
-    fn write(
-        self,
-        text: &mut Vec<u8>,
-        x: &[u64],
-        divisors: &[Divisor],
-        places: usize,
-        limits: &Limits,
-    ) -> Result<()> {
-        let x = trim(x);
-        let Some((divisor, smaller)) = divisors.split_last().filter(|_| x.len() > SHORT) else {
-            self.write_short(text, x, places);
-            return Ok(());
+    /// The square of a power, or the first one.
+    fn next_power(&self, last: Option<&Power>, first: usize, limits: &Limits) -> Result<Power> {
+        let (chunks, mut digits, zeros) = match last {
+            Some(last) => {
+                let mut digits = vec![0; 2 * last.digits.len()];
+                square(&mut digits, &last.digits, limits)?;
+                (2 * last.chunks, digits, 2 * last.zeros)
+            }
+            None => (first, self.read_short(&[&vec![0; first][..], &[1]].concat()), 0),
         };
-        if x.len() < divisor.len() {
-            return self.write(text, x, smaller, places, limits);
-        }
-        limits.check()?;
-        let low_places = (SHORT / 2 * self.places) << smaller.len();
-        let mut quotient = vec![0; x.len() + 1 - divisor.len()];
-        let mut rest = vec![0; x.len() + 1];
-        divisor.divide(&mut quotient, &mut rest, x, limits)?;
-        // The quotient can still be longer than this power.
-        self.write(text, &quotient, divisors, places.saturating_sub(low_places), limits)?;
-        self.write(text, &rest[..divisor.len()], smaller, low_places, limits)
+        trim_list(&mut digits);
+        let empty = digits.iter().take_while(|&&digit| digit == 0).count();
+        digits.drain(..empty);
+        Ok(Power { chunks, digits, zeros: zeros + empty })
     }
 
-    fn write_short(self, text: &mut Vec<u8>, x: &[u64], places: usize) {
-        let divisor = Modulus::new(self.value);
-        let (mut left, mut chunks) = (x.to_vec(), Vec::with_capacity(x.len() + 1));
-        while !left.is_empty() {
-            let mut rest = 0;
-            for digit in left.iter_mut().rev() {
-                (*digit, rest) = divisor.div_rem_wide(rest, *digit);
-            }
-            chunks.push(rest);
-            trim_list(&mut left);
+    /// Writes the places of x / B^n, for the n digits of x, and gives what is left of the fraction, times B^2.
+    ///
+    /// There is room for n - 2 chunks. The fraction may be too small by less than `error` units of the last digit, and
+    /// then the rest is, too. Together with the places before it, it is as wrong as that and no more.
+    fn write(
+        &self,
+        out: &mut [u8],
+        x: &mut [u64],
+        powers: &[Power],
+        error: u128,
+        limits: &Limits,
+    ) -> Result<u128> {
+        let chunks = x.len() - GUARD;
+        let Some((power, smaller)) = powers.split_last() else {
+            return Ok(self.write_short(out, x));
+        };
+        if chunks <= power.chunks {
+            return self.write(out, x, smaller, error, limits);
         }
-        let count = places.max(self.places * chunks.len());
-        text.resize(text.len() + count, 0);
-        let end = text.len();
-        for (i, mut chunk) in chunks.into_iter().enumerate() {
-            let last = end - i * self.places;
-            for place in text[last - self.places..last].iter_mut().rev() {
-                *place = (chunk % self.base) as u8;
-                chunk /= self.base;
-            }
+        limits.check()?;
+        let after = chunks - power.chunks;
+        let mut product = power.fraction_of_product(x, limits)?;
+        let start = product.len() - after - GUARD;
+        let lower = &mut product[start..];
+        let is_small = lower[lower.len() - 1] >> 63 == 0;
+        // For the upper half, the digits below don't count. They can only matter if what is left there is almost 1. The
+        // lower half knows better: if it starts with zeros, a carry got lost.
+        let (upper_out, lower_out) = out.split_at_mut(power.chunks * self.places);
+        let rest = self.write(upper_out, &mut x[after..], smaller, error, limits)?;
+        if rest.checked_add(error).is_none() && is_small {
+            add_one_place(upper_out, self.base as u8);
         }
+        self.write(lower_out, lower, powers, error, limits)
+    }
+
+    fn write_short(&self, out: &mut [u8], mut x: &mut [u64]) -> u128 {
+        if out.is_empty() {
+            return u128::from(x[1]) << 64 | u128::from(x[0]);
+        }
+        let value = Modulus::new(self.value);
+        for places in out.chunks_exact_mut(self.places) {
+            // The product is less than the chunk times B^n, so its top digit is one chunk of places. What is left has
+            // become more exact by nearly one digit, so the lowest one isn't needed any more.
+            let chunk = multiply_in_place(x, self.value);
+            self.write_chunk(places, chunk, &value);
+            x = &mut x[1..];
+        }
+        u128::from(x[1]) << 64 | u128::from(x[0])
+    }
+
+    /// The places of a number below the chunk.
+    fn write_chunk(&self, out: &mut [u8], chunk: u64, value: &Modulus) {
+        // As a fraction of the chunk, but too large by at most 1 / B. After k places this has grown to base^k / B, which
+        // is still less than one unit of the last place of all.
+        let mut fraction = value.div_rem_wide(chunk, 0).0 + 1;
+        for place in out {
+            let next;
+            (fraction, next) = fraction.carrying_mul(self.base, 0);
+            *place = next as u8;
+        }
+    }
+
+    /// The number with these places, which has to fit into one digit.
+    fn read_chunk(&self, places: &[u8]) -> u64 {
+        let [two, four] = [self.base.pow(2), self.base.pow(4)];
+        let (blocks, last) = places.as_chunks::<8>();
+        let mut x = 0;
+        for block in blocks {
+            // Eight places at once: neighbours are joined to four numbers of 16 bits, those to two of 32 bits, and those
+            // to one. The first place is in the lowest byte, but it counts most.
+            const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+            const PAIRS: u64 = 0x0000_ffff_0000_ffff;
+            let eight = u64::from_le_bytes(*block);
+            let eight = (eight & BYTES) * self.base + (eight >> 8 & BYTES);
+            let eight = (eight & PAIRS) * two + (eight >> 16 & PAIRS);
+            let eight = (eight & 0xffff_ffff) * four + (eight >> 32);
+            x = x * four * four + eight;
+        }
+        last.iter().fold(x, |x, &place| self.base * x + u64::from(place))
     }
 
     /// The number with these digits to the base `value`, lowest first.
-    fn read(self, chunks: &[u64], powers: &[Vec<u64>], limits: &Limits) -> Result<Vec<u64>> {
-        let Some((power, smaller)) = powers.split_last().filter(|_| chunks.len() > SHORT) else {
+    fn read(&self, chunks: &[u64], powers: &[Power], limits: &Limits) -> Result<Vec<u64>> {
+        let Some((power, smaller)) = powers.split_last() else {
             return Ok(self.read_short(chunks));
         };
-        let split = (SHORT / 2) << smaller.len();
-        if chunks.len() <= split {
+        if chunks.len() <= power.chunks {
             return self.read(chunks, smaller, limits);
         }
         limits.check()?;
-        let (low, high) = chunks.split_at(split);
+        let (low, high) = chunks.split_at(power.chunks);
         let (low, high) = (self.read(low, smaller, limits)?, self.read(high, powers, limits)?);
-        let mut x = vec![0; high.len() + power.len() + 1];
-        multiply(&mut x[..high.len() + power.len()], &high, power, limits)?;
+        let mut x = vec![0; power.zeros + power.digits.len() + high.len() + 1];
+        let end = x.len() - 1;
+        multiply(&mut x[power.zeros..end], &high, &power.digits, limits)?;
         add_to(&mut x, trim(&low));
         Ok(x)
     }
 
-    fn read_short(self, chunks: &[u64]) -> Vec<u64> {
+    fn read_short(&self, chunks: &[u64]) -> Vec<u64> {
         let mut x: Vec<u64> = Vec::with_capacity(chunks.len());
         for &chunk in chunks.iter().rev() {
             let mut carry = chunk;
@@ -129,6 +237,64 @@ impl Chunk {
     }
 }
 
+/// Adds one in the last place, and says whether there was no room for the carry.
+///
+/// ```
+/// let mut places = [1, 9, 9];
+/// assert!(!plimsoll_digits::add_one_place(&mut places, 10));
+/// assert_eq!(places, [2, 0, 0]);
+/// ```
+pub fn add_one_place(places: &mut [u8], base: u8) -> bool {
+    for place in places.iter_mut().rev() {
+        *place += 1;
+        if *place < base {
+            return false;
+        }
+        *place = 0;
+    }
+    true
+}
+
+/// How many digits a fraction needs for so many places to a base.
+#[must_use]
+pub fn fraction_digits(count: usize, base: u8) -> usize {
+    count / Chunk::new(base).places + GUARD
+}
+
+/// The first `count` places of the fraction x / B^n, for the n digits of x. There have to be as many as
+/// [`fraction_digits`] says. The true fraction may be larger by less than `error` units of the last digit, but it is
+/// below 1. If that could change a place, there is no result.
+///
+/// ```
+/// use plimsoll_base::Limits;
+/// let half = &mut [0, 1 << 63];
+/// let found = plimsoll_digits::fraction_places(half, 1, 10, 3, &Limits::none()).unwrap().unwrap();
+/// assert_eq!((found.places, found.rest), (vec![5, 0, 0], 0));
+/// ```
+pub fn fraction_places(
+    x: &mut [u64],
+    error: u64,
+    base: u8,
+    count: usize,
+    limits: &Limits,
+) -> Result<Option<Places>> {
+    let chunk = Chunk::new(base);
+    let powers = chunk.powers(x.len() - GUARD, SHORT_WRITE, limits)?;
+    let mut error = u128::from(error) + u128::from(LOSS);
+    let mut places = vec![0; count];
+    let (whole, last) = places.split_at_mut(count - count % chunk.places);
+    let mut rest = chunk.write(whole, x, &powers, error, limits)?;
+    for place in last {
+        let (low, carry) = (rest as u64).carrying_mul(chunk.base, 0);
+        let (high, next) = ((rest >> 64) as u64).carrying_mul(chunk.base, carry);
+        *place = next as u8;
+        rest = u128::from(high) << 64 | u128::from(low);
+        error = error.saturating_mul(chunk.base.into());
+    }
+    let is_certain = rest.checked_add(error).is_some();
+    Ok(is_certain.then_some(Places { places, rest, error }))
+}
+
 /// The places of a number to a base, the highest first. Zero has none.
 ///
 /// ```
@@ -137,13 +303,33 @@ impl Chunk {
 /// ```
 pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     let (x, chunk) = (trim(x), Chunk::new(base));
-    let powers = if x.len() > SHORT { chunk.powers(x.len().div_ceil(2), limits)? } else { vec![] };
-    let divisors: Vec<Divisor> = powers.iter().map(|power| Divisor::new(power)).collect();
-    let mut text = Vec::new();
-    chunk.write(&mut text, x, &divisors, 0, limits)?;
-    let zeros = text.iter().position(|&place| place != 0).unwrap_or(text.len());
-    text.drain(..zeros);
-    Ok(text)
+    if x.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Enough chunks for x, and as many as the next power has.
+    let chunks = bits(x).div_ceil(chunk.value.ilog2() as usize);
+    let powers = chunk.powers(chunks, SHORT_WRITE, limits)?;
+    let all = chunk.next_power(powers.last(), chunks, limits)?;
+    // The fraction (x + 1/2) / all. Its places are those of x, and the 1/2 that is left at the end shows that nothing
+    // could go wrong. It is the same as (2 * x + 1) / (2 * all).
+    let size = all.chunks + GUARD;
+    let mut below = vec![0; all.digits.len() + 1];
+    below[all.digits.len()] = shift_left(&mut below, &all.digits, 1);
+    trim_list(&mut below);
+    // One digit more than the product of the two has, for a carry that is always 0.
+    let mut above = vec![0; size + below.len() + 1];
+    let top = &mut above[size - all.zeros..][..=x.len()];
+    top[x.len()] = shift_left(top, x, 1);
+    top[0] |= 1;
+    let (mut quotient, mut rest) = (vec![0; size + 2], vec![0; above.len() + 1]);
+    divide(&mut quotient, &mut rest, &above, &below, limits)?;
+    let count = all.chunks * chunk.places;
+    let found = fraction_places(&mut quotient[..size], 1, base, count, limits)?;
+    let Places { mut places, .. } =
+        found.ok_or_else(|| Error::invalid("a whole number has a last place"))?;
+    let zeros = places.iter().take_while(|&&place| place == 0).count();
+    places.drain(..zeros);
+    Ok(places)
 }
 
 /// The number with these places to a base, the highest first. Each place has to be below the base.
@@ -154,10 +340,13 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
 /// ```
 pub fn from_radix(text: &[u8], base: u8, limits: &Limits) -> Result<Vec<u64>> {
     let chunk = Chunk::new(base);
-    let read = |part: &[u8]| part.iter().fold(0, |x, &place| chunk.base * x + u64::from(place));
-    let chunks: Vec<u64> = text.rchunks(chunk.places).map(read).collect();
-    let powers =
-        if chunks.len() > SHORT { chunk.powers(chunks.len().div_ceil(2), limits)? } else { vec![] };
+    if text.len() <= chunk.places {
+        let mut x = vec![chunk.read_chunk(text)];
+        trim_list(&mut x);
+        return Ok(x);
+    }
+    let chunks: Vec<u64> = text.rchunks(chunk.places).map(|part| chunk.read_chunk(part)).collect();
+    let powers = chunk.powers(chunks.len(), SHORT_READ, limits)?;
     let mut x = chunk.read(&chunks, &powers, limits)?;
     trim_list(&mut x);
     Ok(x)
@@ -205,6 +394,50 @@ mod tests {
             assert_eq!(to_radix(&x, 10, &Limits::none()).unwrap(), text);
             subtract_one(&mut x);
             assert_eq!(to_radix(&x, 10, &Limits::none()).unwrap(), vec![9; places]);
+        }
+    }
+
+    /// The places of a fraction one by one, and the first 128 bits of what is left. Nothing is cut off.
+    fn slow_fraction(x: &[u64], base: u8, count: usize) -> (Vec<u8>, u128) {
+        let mut x = x.to_vec();
+        let places = (0..count).map(|_| multiply_in_place(&mut x, base.into()) as u8).collect();
+        let n = x.len();
+        (places, u128::from(x[n - 1]) << 64 | u128::from(x[n - 2]))
+    }
+
+    #[test]
+    fn fractions() {
+        let mut random = Random::new(2);
+        for count in [1, 17, 18, 19, 20, 310, 1899, 1900, 1901, 1938, 3801, 5000] {
+            for base in [10, 3, 62, 255] {
+                let size = fraction_digits(count, base);
+                for kind in 0..3 {
+                    let mut x = random.digits(size, kind);
+                    let (places, rest) = slow_fraction(&x, base, count);
+                    let found = fraction_places(&mut x, 1, base, count, &Limits::none()).unwrap();
+                    let Some(found) = found else {
+                        // Only a rest of nearly 1 may be refused.
+                        assert!(rest > u128::MAX - (1 << 80), "{count} places to the base {base}");
+                        continue;
+                    };
+                    assert!(found.places == places, "{count} places to the base {base}");
+                    let is_close = found.rest <= rest && rest < found.rest + found.error;
+                    assert!(is_close, "{count} places to the base {base}: the rest");
+                }
+            }
+        }
+    }
+
+    /// Where a long fraction is cut in two, the upper digits alone can give 0.4999... for 0.5000... .
+    #[test]
+    fn carries_at_the_cuts() {
+        for run in [1900..3700, 950..1850, 2850..3790, 1..3799] {
+            for place in [0, 9] {
+                let mut places = vec![3; 3800];
+                places[run.clone()].fill(place);
+                let x = from_radix(&places, 10, &Limits::none()).unwrap();
+                assert!(to_radix(&x, 10, &Limits::none()).unwrap() == places, "{place} in {run:?}");
+            }
         }
     }
 

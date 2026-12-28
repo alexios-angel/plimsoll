@@ -141,6 +141,16 @@ pub fn multiply_digit(out: &mut [u64], a: &[u64], digit: u64, mut carry: u64) ->
     carry
 }
 
+/// `x *= digit`. The top digit comes back.
+#[inline]
+pub(crate) fn multiply_in_place(x: &mut [u64], digit: u64) -> u64 {
+    let mut carry = 0;
+    for x in x {
+        (*x, carry) = x.carrying_mul(digit, carry);
+    }
+    carry
+}
+
 /// `sum += a * digit` over the length of `a`. The top digit comes back.
 #[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
 #[inline]

@@ -24,8 +24,18 @@ const SHORT_RECURSION: usize = 100;
 /// From this many digits on, products with an inverse are faster.
 const NEWTON: usize = 1500;
 
-/// Divides by one digit. `quotient` is as long as `a`, and the remainder comes back.
-pub fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &Modulus) -> u64 {
+/// Divides by one digit, which is not 0. `quotient` is as long as `a`, and the remainder comes back.
+///
+/// ```
+/// let mut quotient = [0; 2];
+/// assert_eq!(plimsoll_digits::divide_digit(&mut quotient, &[7, 6], 3), 1);
+/// assert_eq!(quotient, [2, 2]);
+/// ```
+pub fn divide_digit(quotient: &mut [u64], a: &[u64], divisor: u64) -> u64 {
+    divide_by_digit(quotient, a, &Modulus::new(divisor))
+}
+
+pub(crate) fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &Modulus) -> u64 {
     let mut rest = 0;
     for (quotient, &a) in quotient.iter_mut().zip(a).rev() {
         (*quotient, rest) = divisor.div_rem_wide(rest, a);
@@ -109,11 +119,6 @@ impl Divisor {
         shift_left(&mut digits, divisor, shift);
         let top = TopTwo::new(digits[digits.len() - 1], digits[digits.len() - 2]);
         Divisor { digits, shift, top }
-    }
-
-    /// How many digits it has.
-    pub fn len(&self) -> usize {
-        self.digits.len()
     }
 
     /// Divides `a`. `rest` needs one digit more than `a`, and has the remainder in its lowest digits
