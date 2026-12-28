@@ -11,6 +11,7 @@ use crate::Modulus;
 use crate::basic::{
     add_to, compare, shift_left, shift_right, subtract_from, subtract_multiple, subtract_one,
 };
+use crate::fixed::divide_pair;
 use crate::multiply::multiply;
 use plimsoll_base::{Limits, Result};
 use std::cmp::Ordering;
@@ -33,14 +34,16 @@ pub fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &Modulus) -> u6
 /// The method is Möller and Granlund, "Improved division by invariant integers", IEEE Transactions on
 /// Computers 60 (2011), algorithms 4 and 6.
 #[derive(Clone, Copy, Debug)]
-struct TopTwo {
-    value: u128,
+pub(crate) struct TopTwo {
+    pub(crate) value: u128,
     reciprocal: u64,
 }
 
 impl TopTwo {
-    fn new(high: u64, low: u64) -> TopTwo {
-        let mut reciprocal = (u128::MAX / u128::from(high)) as u64;
+    #[inline(always)]
+    pub(crate) fn new(high: u64, low: u64) -> TopTwo {
+        // floor((B^2 - 1) / high) - B is the quotient of B^2 - 1 - high * B.
+        let (mut reciprocal, _) = divide_pair(!high, u64::MAX, high);
         let mut p = high.wrapping_mul(reciprocal).wrapping_add(low);
         if p < low {
             reciprocal = reciprocal.wrapping_sub(1);
@@ -64,7 +67,7 @@ impl TopTwo {
 
     /// Divides three digits, of which the higher two are below the divisor.
     #[inline(always)]
-    fn divide(&self, high: u128, low: u64) -> (u64, u128) {
+    pub(crate) fn divide(&self, high: u128, low: u64) -> (u64, u128) {
         let (d1, d0) = ((self.value >> 64) as u64, self.value as u64);
         let guess = u128::from(self.reciprocal) * (high >> 64) + high;
         let (mut quotient, below) = ((guess >> 64) as u64, guess as u64);

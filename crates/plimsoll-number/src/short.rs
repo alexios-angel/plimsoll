@@ -11,14 +11,14 @@ use std::cmp::Ordering::{self, Equal};
 use std::hint::select_unpredictable;
 
 /// The digits of a result with its highest bit set, and what follows below them.
-struct Long<const N: usize> {
-    is_negative: bool,
-    exponent: i64,
-    digits: [u64; N],
+pub(crate) struct Long<const N: usize> {
+    pub is_negative: bool,
+    pub exponent: i64,
+    pub digits: [u64; N],
     /// The next 64 bits.
-    next: u64,
+    pub next: u64,
     /// Whether anything that isn't zero follows after those.
-    is_more: bool,
+    pub is_more: bool,
 }
 
 /// The digits of a regular number, if they are in the number itself.
@@ -33,7 +33,11 @@ pub(crate) fn digits_of<const N: usize>(x: &Float) -> Option<&[u64; N]> {
 impl Context {
     /// Rounds like [`Context::finish`], for a number of digits that is known to the compiler.
     #[inline(always)]
-    fn finish_short<const N: usize>(&mut self, out: &mut Float, x: Long<N>) -> Result<Ordering> {
+    pub(crate) fn finish_short<const N: usize>(
+        &mut self,
+        out: &mut Float,
+        x: Long<N>,
+    ) -> Result<Ordering> {
         let Long { is_negative, mut exponent, mut digits, next, is_more } = x;
         let unused = unused_bits(self.precision);
         // The bits that are cut off, moved to the top of a word. Whatever is lower only counts as "not zero",
@@ -185,18 +189,18 @@ pub(crate) fn add<const N: usize>(
 
 /// The lower digit of a pair that was moved down by less than 64 bits.
 #[inline(always)]
-fn shift_down(high: u64, low: u64, shift: u32) -> u64 {
+pub(crate) fn shift_down(high: u64, low: u64, shift: u32) -> u64 {
     low >> (shift & 63) | high << 1 << (!shift & 63)
 }
 
 /// The higher digit of a pair that was moved up by less than 64 bits.
 #[inline(always)]
-fn shift_up(high: u64, low: u64, shift: u32) -> u64 {
+pub(crate) fn shift_up(high: u64, low: u64, shift: u32) -> u64 {
     high << (shift & 63) | low >> 1 >> (!shift & 63)
 }
 
 #[inline(always)]
-fn is_below<const N: usize>(x: &[u64; N], y: &[u64; N]) -> bool {
+pub(crate) fn is_below<const N: usize>(x: &[u64; N], y: &[u64; N]) -> bool {
     let mut borrow = false;
     for i in 0..N {
         (_, borrow) = x[i].borrowing_sub(y[i], borrow);
@@ -240,16 +244,16 @@ pub(crate) fn multiply<const N: usize>(
     c.finish_short(out, Long { is_negative, exponent, digits, next, is_more })
 }
 
-/// Calls a function of this module for the number of digits that the result has, or another one if that is
+/// Calls a function of a module for the number of digits that the result has, or another one if that is
 /// too large.
 macro_rules! with_count {
-    ($c:expr, $function:ident($($argument:expr),*), $other:expr) => {
+    ($c:expr, $module:ident::$function:ident($($argument:expr),*), $other:expr) => {
         match $c.precision {
             // A precision of 0 is refused by the general code.
-            1..=64 => crate::short::$function::<1>($($argument),*),
-            65..=128 => crate::short::$function::<2>($($argument),*),
-            129..=192 => crate::short::$function::<3>($($argument),*),
-            193..=256 => crate::short::$function::<4>($($argument),*),
+            1..=64 => crate::$module::$function::<1>($($argument),*),
+            65..=128 => crate::$module::$function::<2>($($argument),*),
+            129..=192 => crate::$module::$function::<3>($($argument),*),
+            193..=256 => crate::$module::$function::<4>($($argument),*),
             _ => $other,
         }
     };

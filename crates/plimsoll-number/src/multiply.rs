@@ -34,7 +34,7 @@ pub fn mul(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
 /// ```
 #[inline]
 pub fn mul_to(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<Ordering> {
-    with_count!(c, multiply(out, a, b, c), multiply_any(out, a, b, c))
+    with_count!(c, short::multiply(out, a, b, c), multiply_any(out, a, b, c))
 }
 
 /// The product of two numbers of any kind and length.
@@ -139,6 +139,7 @@ pub fn fma(a: &Float, b: &Float, z: &Float, c: &mut Context) -> Result<(Float, O
 /// fma_to(&mut out, &Float::from(2), &Float::from(3), &Float::from(4), &mut c).unwrap();
 /// assert_eq!(out.to_f64(Round::Nearest), 10.0);
 /// ```
+#[inline]
 pub fn fma_to(
     out: &mut Float,
     a: &Float,
@@ -164,7 +165,20 @@ pub fn fms(a: &Float, b: &Float, z: &Float, c: &mut Context) -> Result<(Float, O
 }
 
 /// `a * b` plus the size of `z` with another sign.
+#[inline]
 fn fused(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    z: (&Float, bool),
+    c: &mut Context,
+) -> Result<Ordering> {
+    with_count!(c, short_fuse::fuse(out, a, b, z, c), fused_any(out, a, b, z, c))
+}
+
+/// The same for numbers of any kind and length.
+#[inline(never)]
+pub(crate) fn fused_any(
     out: &mut Float,
     a: &Float,
     b: &Float,

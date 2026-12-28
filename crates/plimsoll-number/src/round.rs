@@ -78,7 +78,9 @@ impl Context {
         if out.exponent < self.exponents.min() {
             return self.too_small(out, direction);
         }
-        self.flags.inexact |= direction != Equal;
+        if direction != Equal && !self.flags.inexact {
+            self.flags.inexact = true;
+        }
         Ok(direction)
     }
 

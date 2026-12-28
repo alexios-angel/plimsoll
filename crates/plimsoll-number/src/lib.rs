@@ -20,6 +20,8 @@ mod remainder;
 mod root;
 mod round;
 mod short;
+mod short_divide;
+mod short_fuse;
 mod sum;
 mod text;
 mod whole;

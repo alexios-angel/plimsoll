@@ -7,6 +7,7 @@
 mod basic;
 mod convolution;
 mod divide;
+mod fixed;
 mod modulus;
 mod multiply;
 mod radix;
@@ -18,6 +19,7 @@ pub use basic::{
     subtract, subtract_from, subtract_multiple, subtract_one, trim, trim_list,
 };
 pub use divide::divide;
+pub use fixed::{divide_fixed, divide_pair, quotient_below, root_below, root_fixed};
 pub(crate) use modulus::{Fixed, Modulus};
 pub use multiply::{multiply, square};
 pub use radix::{from_radix, to_radix};

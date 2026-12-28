@@ -5,6 +5,7 @@ use crate::context::{Context, ExponentRange};
 use crate::float::{Float, Kind, Part, digits_for, reserve};
 use crate::multiply::Product;
 use crate::round::Raw;
+use crate::short::with_count;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 
@@ -32,7 +33,14 @@ pub fn sqrt(a: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
 /// sqrt_to(&mut root, &Float::from(9), &mut c).unwrap();
 /// assert_eq!(root.to_f64(Round::Nearest), 3.0);
 /// ```
+#[inline]
 pub fn sqrt_to(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
+    with_count!(c, short_divide::root(out, a, c), root_any(out, a, c))
+}
+
+/// The square root of a number of any kind and length.
+#[inline(never)]
+pub(crate) fn root_any(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
     match a.kind {
         Kind::Zero => return Ok(c.zero(out, a.is_negative, Equal)),
         Kind::Nan => return Ok(c.not_a_number(out)),
@@ -63,7 +71,7 @@ fn root_of_part(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Orderin
 }
 
 /// Half of an exponent, rounded up.
-fn half_up(exponent: i64) -> i64 {
+pub(crate) fn half_up(exponent: i64) -> i64 {
     exponent.div_euclid(2) + exponent.rem_euclid(2)
 }
 
@@ -108,7 +116,14 @@ pub fn rec_sqrt(a: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
 /// rec_sqrt_to(&mut root, &Float::zero(true), &mut c).unwrap();
 /// assert!(root.is_infinite() && !root.is_negative());
 /// ```
+#[inline]
 pub fn rec_sqrt_to(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
+    with_count!(c, short_divide::inverse_root(out, a, c), inverse_root_any(out, a, c))
+}
+
+/// `1 / sqrt(a)` for a number of any kind and length.
+#[inline(never)]
+pub(crate) fn inverse_root_any(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
     match a.kind {
         // Unlike IEEE 754, MPFR gives +infinity for -0, too.
         Kind::Zero => return Ok(c.pole(out, false)),

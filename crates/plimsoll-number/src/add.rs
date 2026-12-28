@@ -78,7 +78,7 @@ fn signed_sum(
     if (1..=64).contains(&c.precision) {
         return crate::short::add_one(out, a, b, is_negative, c);
     }
-    with_count!(c, add(out, a, b, is_negative, c), add_any(out, a, b, is_negative, c))
+    with_count!(c, short::add(out, a, b, is_negative, c), add_any(out, a, b, is_negative, c))
 }
 
 /// The sum of two numbers of any kind and length.

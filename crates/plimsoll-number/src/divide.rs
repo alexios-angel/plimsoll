@@ -3,6 +3,7 @@
 use crate::context::Context;
 use crate::float::{Float, Kind, Part, digits_for, reserve};
 use crate::round::Raw;
+use crate::short::with_count;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 
@@ -33,6 +34,17 @@ pub fn div(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
 /// ```
 #[inline]
 pub fn div_to(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<Ordering> {
+    with_count!(c, short_divide::divide(out, a, b, c), divide_any(out, a, b, c))
+}
+
+/// The quotient of two numbers of any kind and length.
+#[inline(never)]
+pub(crate) fn divide_any(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    c: &mut Context,
+) -> Result<Ordering> {
     if a.kind != Kind::Regular || b.kind != Kind::Regular {
         return Ok(special_quotient(out, a, b, c));
     }
