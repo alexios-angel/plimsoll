@@ -9,11 +9,13 @@
 
 static uint64_t bits;
 static int count;
-static mpfr_t a[MOST], b[MOST], c[MOST], result[MOST];
+static mpfr_t a[MOST], b[MOST], c[MOST], result[MOST], second[MOST];
 static mpfr_ptr a_list[MOST], b_list[MOST];
 static mpz_t integer[MOST], other[MOST];
 static mpq_t fraction[MOST];
 static double number[MOST];
+/* From 3 to 100. */
+static long small[MOST];
 static char *text[MOST];
 static mpfr_exp_t exponent[MOST];
 static volatile int64_t sink;
@@ -45,6 +47,77 @@ EACH(to_double, number[i] = mpfr_get_d(a[i], MPFR_RNDN))
 EACH(to_whole, mpfr_rint(result[i], a[i], MPFR_RNDN))
 EACH(from_decimal, mpfr_set_str(result[i], text[i], 10, MPFR_RNDN))
 
+/* Angles in degrees. */
+#define TURN 360
+
+EACH(do_exp, mpfr_exp(result[i], a[i], MPFR_RNDN))
+EACH(do_expm1, mpfr_expm1(result[i], a[i], MPFR_RNDN))
+EACH(do_exp2, mpfr_exp2(result[i], a[i], MPFR_RNDN))
+EACH(do_exp2m1, mpfr_exp2m1(result[i], a[i], MPFR_RNDN))
+EACH(do_exp10, mpfr_exp10(result[i], a[i], MPFR_RNDN))
+EACH(do_exp10m1, mpfr_exp10m1(result[i], a[i], MPFR_RNDN))
+EACH(do_log, mpfr_log(result[i], a[i], MPFR_RNDN))
+EACH(do_log1p, mpfr_log1p(result[i], a[i], MPFR_RNDN))
+EACH(do_log2, mpfr_log2(result[i], a[i], MPFR_RNDN))
+EACH(do_log2p1, mpfr_log2p1(result[i], a[i], MPFR_RNDN))
+EACH(do_log10, mpfr_log10(result[i], a[i], MPFR_RNDN))
+EACH(do_log10p1, mpfr_log10p1(result[i], a[i], MPFR_RNDN))
+EACH(do_cbrt, mpfr_cbrt(result[i], a[i], MPFR_RNDN))
+EACH(do_sin, mpfr_sin(result[i], a[i], MPFR_RNDN))
+EACH(do_cos, mpfr_cos(result[i], a[i], MPFR_RNDN))
+EACH(do_tan, mpfr_tan(result[i], a[i], MPFR_RNDN))
+EACH(do_sec, mpfr_sec(result[i], a[i], MPFR_RNDN))
+EACH(do_csc, mpfr_csc(result[i], a[i], MPFR_RNDN))
+EACH(do_cot, mpfr_cot(result[i], a[i], MPFR_RNDN))
+EACH(do_atan, mpfr_atan(result[i], a[i], MPFR_RNDN))
+EACH(do_sinpi, mpfr_sinpi(result[i], a[i], MPFR_RNDN))
+EACH(do_cospi, mpfr_cospi(result[i], a[i], MPFR_RNDN))
+EACH(do_tanpi, mpfr_tanpi(result[i], a[i], MPFR_RNDN))
+EACH(do_atanpi, mpfr_atanpi(result[i], a[i], MPFR_RNDN))
+EACH(do_sinh, mpfr_sinh(result[i], a[i], MPFR_RNDN))
+EACH(do_cosh, mpfr_cosh(result[i], a[i], MPFR_RNDN))
+EACH(do_tanh, mpfr_tanh(result[i], a[i], MPFR_RNDN))
+EACH(do_sech, mpfr_sech(result[i], a[i], MPFR_RNDN))
+EACH(do_csch, mpfr_csch(result[i], a[i], MPFR_RNDN))
+EACH(do_coth, mpfr_coth(result[i], a[i], MPFR_RNDN))
+EACH(do_asinh, mpfr_asinh(result[i], a[i], MPFR_RNDN))
+EACH(do_asin, mpfr_asin(result[i], a[i], MPFR_RNDN))
+EACH(do_acos, mpfr_acos(result[i], a[i], MPFR_RNDN))
+EACH(do_asinpi, mpfr_asinpi(result[i], a[i], MPFR_RNDN))
+EACH(do_acospi, mpfr_acospi(result[i], a[i], MPFR_RNDN))
+EACH(do_atanh, mpfr_atanh(result[i], a[i], MPFR_RNDN))
+EACH(do_acosh, mpfr_acosh(result[i], a[i], MPFR_RNDN))
+EACH(do_pow, mpfr_pow(result[i], a[i], b[i], MPFR_RNDN))
+EACH(do_powr, mpfr_powr(result[i], a[i], b[i], MPFR_RNDN))
+EACH(do_atan2, mpfr_atan2(result[i], a[i], b[i], MPFR_RNDN))
+EACH(do_atan2pi, mpfr_atan2pi(result[i], a[i], b[i], MPFR_RNDN))
+EACH(do_agm, mpfr_agm(result[i], a[i], b[i], MPFR_RNDN))
+EACH(do_sinu, mpfr_sinu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_cosu, mpfr_cosu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_tanu, mpfr_tanu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_atanu, mpfr_atanu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_asinu, mpfr_asinu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_acosu, mpfr_acosu(result[i], a[i], TURN, MPFR_RNDN))
+EACH(do_atan2u, mpfr_atan2u(result[i], a[i], b[i], TURN, MPFR_RNDN))
+EACH(do_pow_si, mpfr_pow_si(result[i], a[i], small[i], MPFR_RNDN))
+EACH(do_rootn_ui, mpfr_rootn_ui(result[i], a[i], small[i], MPFR_RNDN))
+EACH(do_compound_si, mpfr_compound_si(result[i], a[i], small[i], MPFR_RNDN))
+EACH(do_sin_cos, mpfr_sin_cos(result[i], second[i], a[i], MPFR_RNDN))
+EACH(do_sinh_cosh, mpfr_sinh_cosh(result[i], second[i], a[i], MPFR_RNDN))
+
+/* A constant that was kept from the last time would be no work. */
+#define FRESH(name)				\
+	static void do_##name(void)		\
+	{					\
+		mpfr_free_cache();		\
+		mpfr_##name(result[0], MPFR_RNDN);	\
+	}
+
+FRESH(const_pi)
+FRESH(const_log2)
+FRESH(const_euler)
+FRESH(const_catalan)
+
 static void compare(void)
 {
 	int64_t sum = 0;
@@ -75,8 +148,9 @@ static void dot(void)
 	mpfr_dot(result[0], a_list, b_list, count, MPFR_RNDN);
 }
 
-enum kind { FLOATS, LISTS, INTEGERS, TO_INTEGERS, FRACTIONS, DOUBLES, WHOLE, TEXTS };
-enum answer { RESULTS, RESULT, INTEGER, FRACTION, DOUBLE, SIGNS, TEXT };
+enum kind { FLOATS, LISTS, INTEGERS, TO_INTEGERS, FRACTIONS, DOUBLES, WHOLE, TEXTS, BELOW_ONE,
+	    ABOVE_ONE };
+enum answer { RESULTS, RESULT, INTEGER, FRACTION, DOUBLE, SIGNS, TEXT, PAIRS };
 
 static const struct operation {
 	const char *name;
@@ -106,6 +180,64 @@ static const struct operation {
 	{"to_double", to_double, DOUBLES, DOUBLE},
 	{"compare", compare, FLOATS, SIGNS},
 	{"to_whole", to_whole, WHOLE, RESULTS},
+	{"exp", do_exp, FLOATS, RESULTS},
+	{"expm1", do_expm1, FLOATS, RESULTS},
+	{"exp2", do_exp2, FLOATS, RESULTS},
+	{"exp2m1", do_exp2m1, FLOATS, RESULTS},
+	{"exp10", do_exp10, FLOATS, RESULTS},
+	{"exp10m1", do_exp10m1, FLOATS, RESULTS},
+	{"log", do_log, FLOATS, RESULTS},
+	{"log1p", do_log1p, FLOATS, RESULTS},
+	{"log2", do_log2, FLOATS, RESULTS},
+	{"log2p1", do_log2p1, FLOATS, RESULTS},
+	{"log10", do_log10, FLOATS, RESULTS},
+	{"log10p1", do_log10p1, FLOATS, RESULTS},
+	{"cbrt", do_cbrt, FLOATS, RESULTS},
+	{"sin", do_sin, FLOATS, RESULTS},
+	{"cos", do_cos, FLOATS, RESULTS},
+	{"tan", do_tan, FLOATS, RESULTS},
+	{"sec", do_sec, FLOATS, RESULTS},
+	{"csc", do_csc, FLOATS, RESULTS},
+	{"cot", do_cot, FLOATS, RESULTS},
+	{"atan", do_atan, FLOATS, RESULTS},
+	{"sinpi", do_sinpi, FLOATS, RESULTS},
+	{"cospi", do_cospi, FLOATS, RESULTS},
+	{"tanpi", do_tanpi, FLOATS, RESULTS},
+	{"atanpi", do_atanpi, FLOATS, RESULTS},
+	{"sinh", do_sinh, FLOATS, RESULTS},
+	{"cosh", do_cosh, FLOATS, RESULTS},
+	{"tanh", do_tanh, FLOATS, RESULTS},
+	{"sech", do_sech, FLOATS, RESULTS},
+	{"csch", do_csch, FLOATS, RESULTS},
+	{"coth", do_coth, FLOATS, RESULTS},
+	{"asinh", do_asinh, FLOATS, RESULTS},
+	{"pow", do_pow, FLOATS, RESULTS},
+	{"powr", do_powr, FLOATS, RESULTS},
+	{"atan2", do_atan2, FLOATS, RESULTS},
+	{"atan2pi", do_atan2pi, FLOATS, RESULTS},
+	{"agm", do_agm, FLOATS, RESULTS},
+	{"sinu", do_sinu, FLOATS, RESULTS},
+	{"cosu", do_cosu, FLOATS, RESULTS},
+	{"tanu", do_tanu, FLOATS, RESULTS},
+	{"atanu", do_atanu, FLOATS, RESULTS},
+	{"atan2u", do_atan2u, FLOATS, RESULTS},
+	{"pow_si", do_pow_si, FLOATS, RESULTS},
+	{"rootn_ui", do_rootn_ui, FLOATS, RESULTS},
+	{"compound_si", do_compound_si, FLOATS, RESULTS},
+	{"asin", do_asin, BELOW_ONE, RESULTS},
+	{"acos", do_acos, BELOW_ONE, RESULTS},
+	{"asinpi", do_asinpi, BELOW_ONE, RESULTS},
+	{"acospi", do_acospi, BELOW_ONE, RESULTS},
+	{"atanh", do_atanh, BELOW_ONE, RESULTS},
+	{"asinu", do_asinu, BELOW_ONE, RESULTS},
+	{"acosu", do_acosu, BELOW_ONE, RESULTS},
+	{"acosh", do_acosh, ABOVE_ONE, RESULTS},
+	{"sin_cos", do_sin_cos, FLOATS, PAIRS},
+	{"sinh_cosh", do_sinh_cosh, FLOATS, PAIRS},
+	{"const_pi", do_const_pi, FLOATS, RESULT},
+	{"const_log2", do_const_log2, FLOATS, RESULT},
+	{"const_euler", do_const_euler, FLOATS, RESULT},
+	{"const_catalan", do_const_catalan, FLOATS, RESULT},
 };
 
 static void random_integer(mpz_ptr x, uint64_t size)
@@ -137,6 +269,10 @@ static void prepare(const struct operation *what)
 	for (i = 0; i < count; i++) {
 		int64_t e = shift + small_exponent();
 
+		if (what->kind == BELOW_ONE && e > 0)
+			e = 0;
+		if (what->kind == ABOVE_ONE && e < 1)
+			e = 1;
 		random_float(a[i], bits, e, is_list && random_word() & 1);
 		e = small_exponent();
 		random_float(b[i], bits, e, is_list && random_word() & 1);
@@ -150,7 +286,10 @@ static void prepare(const struct operation *what)
 		random_float(given, 53, small_exponent(), 0);
 		number[i] = mpfr_get_d(given, MPFR_RNDN);
 		mpfr_clear(given);
+		small[i] = mpz_getlimbn(integer[i], 0) % 98 + 3;
 		mpfr_init2(result[i], bits);
+		if (what->answer == PAIRS)
+			mpfr_init2(second[i], bits);
 		a_list[i] = a[i];
 		b_list[i] = b[i];
 	}
@@ -203,8 +342,10 @@ static void put_answer(enum answer answer)
 		uint64_t pattern;
 		const char *letter;
 
-		if (answer == RESULTS || (answer == RESULT && !i))
+		if (answer == RESULTS || answer == PAIRS || (answer == RESULT && !i))
 			put_float(result[i]);
+		if (answer == PAIRS)
+			put_float(second[i]);
 		if (answer == INTEGER)
 			put_integer(integer[i]);
 		if (answer == FRACTION) {
