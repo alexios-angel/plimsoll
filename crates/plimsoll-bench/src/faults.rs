@@ -31,20 +31,27 @@ fn lacks_nan(_: &Question, ours: &Answer, theirs: &Answer) -> bool {
     ours.floats[0].0.is_nan() && lacks_only(ours, theirs, NAN_FLAG)
 }
 
-/// One product is zero, the other one is not and lies outside of the exponent range, and MPFR doesn't notice
-/// that.
+/// One product is zero, the other one is not and lies outside of the exponent range, and MPFR says that the sum is
+/// zero without a flag for that.
 fn ignores_the_range(question: &Question, ours: &Answer, theirs: &Answer) -> bool {
     let product = |i: usize| {
         let (a, b) = (&question.floats[i], &question.floats[i + 1]);
         Some(a.exponent()? + b.exponent()?)
     };
-    let range = question.range;
     // A product of two fractions from 1/2 to 1 can have an exponent that is lower by one.
+    let range = question.range;
     let is_out = |e: i64| e - 1 < range.min() || e > range.max();
     let is_zero = |i: usize| question.floats[i].is_zero() || question.floats[i + 1].is_zero();
     let is_case = product(0).is_some_and(is_out) && is_zero(2)
         || product(2).is_some_and(is_out) && is_zero(0);
-    is_case && ours.flags & OUT_OF_RANGE != 0 && theirs.flags & OUT_OF_RANGE == 0
+    let (our, their) = (&ours.floats[0].0, &theirs.floats[0].0);
+    is_case
+        // Rounding can bring a tiny sum back into the range.
+        && (ours.flags & OUT_OF_RANGE != 0 || our.is_regular())
+        && theirs.flags & OUT_OF_RANGE == 0
+        && their.is_zero()
+        && their.precision() == our.precision()
+        && (theirs.integer, &theirs.text) == (ours.integer, &ours.text)
 }
 
 /// The number is halfway between two texts to an odd base, ours is the even one, and MPFR's is beside it.
@@ -67,9 +74,10 @@ fn rounds_a_tie_twice(question: &Question, ours: &Answer, theirs: &Answer) -> bo
         && *ours == Answer { text: ours.text.clone(), ..theirs.clone() }
 }
 
-const FMMA: &str = "A product that is not zero but smaller than the exponent range allows, plus zero, gives \
-                    0 without the flag for underflow, even where the rounding goes away from 0. The product \
-                    of two numbers other than 0 is not 0, and with a wider range MPFR agrees.";
+const FMMA: &str = "A product that is not zero but lies outside of the exponent range, plus zero, gives 0 without a \
+                    flag for overflow or underflow. This happens with tiny products and with huge ones, for \
+                    which 0 is even called exact. The product of two numbers other than 0 is not 0, and with \
+                    a wider range MPFR agrees.";
 
 /// All that are known.
 pub const FAULTS: &[Fault] = &[
