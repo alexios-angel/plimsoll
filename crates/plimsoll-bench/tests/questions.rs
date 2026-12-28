@@ -137,6 +137,9 @@ fn hard_questions_are_hard() {
     assert!(close * 5 > hard * 4, "{close} of {hard} are hard");
 }
 
+/// What MPFR does to the right answer.
+type Change = fn(&mut Answer);
+
 /// The answer that MPFR gives, as a change to the right one.
 fn mpfr(right: &Answer, change: impl Fn(&mut Answer)) -> Answer {
     let mut answer = right.clone();
@@ -157,7 +160,7 @@ fn the_faults_of_mpfr_are_told_apart_from_ours() {
     back.rounding = Round::Away;
     let mut huge = question("fmma", 53, &[8.0, 8.0, 0.0, 1.0], [0; 2]);
     huge.range = ExponentRange::new(-9, 4).unwrap();
-    let cases: [(Question, fn(&mut Answer)); 6] = [
+    let cases: [(Question, Change); 6] = [
         (modulo_zero, |answer| answer.flags = 0),
         (tie, |answer| answer.text = "111".into()),
         (binary, |answer| answer.flags = 0),
