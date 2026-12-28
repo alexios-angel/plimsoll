@@ -115,7 +115,9 @@ fn contexts() -> Vec<Context> {
     let mut list = Vec::new();
     for bits in 1..=6 {
         for rounding in Round::ALL {
-            for range in [ExponentRange::default(), ExponentRange::new(-1, 2).unwrap()] {
+            // In the last one, sums of two products with the same sign get close to the smallest number too.
+            let narrow = |min, max| ExponentRange::new(min, max).unwrap();
+            for range in [ExponentRange::default(), narrow(-1, 2), narrow(2, 5)] {
                 let mut c = Context::new(bits).unwrap();
                 (c.rounding, c.exponents) = (rounding, range);
                 list.push(c);
@@ -273,6 +275,8 @@ fn all_triples_of_three_bits() {
                             },
                             x * y + x * z,
                         ),
+                        ("fmma", |a, b, d, c| fmma(a, b, d, a, c), x * y + z * x),
+                        ("fmms", |a, b, d, c| fmms(a, b, d, a, c), x * y - z * x),
                     ] {
                         let mut c = c.clone();
                         let got: (Float, Ordering) = f(a, b, d, &mut c).unwrap();
