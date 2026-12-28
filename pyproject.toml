@@ -38,6 +38,9 @@ select = ["ANN", "ARG", "B", "C90", "D1", "E", "F", "I", "PTH", "RUF", "SIM", "U
 # A function of a number and an array gives an array. The first signature that fits counts.
 disable_error_code = ["overload-overlap"]
 
+[tool.ty.environment]
+extra-paths = ["tools"]
+
 [tool.maturin]
 manifest-path = "crates/plimsoll-py/Cargo.toml"
 module-name = "plimsoll._native"

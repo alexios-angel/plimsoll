@@ -732,3 +732,24 @@ old = """
 """
 new = ""
 test = "plimsoll-bench"
+
+[[break]]
+why = "every processor counts as an old one"
+file = "crates/plimsoll-py/src/processor.rs"
+old = '        return "fast";'
+new = '        return "plain";'
+test = "pytest tests/test_wheels.py"
+
+[[break]]
+why = "the plain build can't be asked for"
+file = "python/plimsoll/_choice.py"
+old = ' and os.environ.get("PLIMSOLL_BUILD") != "plain"'
+new = ''
+test = "pytest tests/test_wheels.py"
+
+[[break]]
+why = "the wheel has the plain build twice"
+file = "tools/wheels.py"
+old = '    with zipfile.ZipFile(newer) as second:'
+new = '    with zipfile.ZipFile(plain) as second:'
+test = "pytest tests/test_wheels.py"

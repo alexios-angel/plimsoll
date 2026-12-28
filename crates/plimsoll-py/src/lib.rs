@@ -8,6 +8,7 @@ mod flags;
 mod functions;
 mod number;
 mod object;
+mod processor;
 mod read;
 mod work;
 mod write;
@@ -27,6 +28,8 @@ mod _native {
     use crate::flags::Flags;
     #[pymodule_export]
     use crate::number::Number;
+    #[pymodule_export]
+    use crate::processor::{best_build, build};
 
     #[pymodule_init]
     fn start(module: &Bound<'_, PyModule>) -> PyResult<()> {

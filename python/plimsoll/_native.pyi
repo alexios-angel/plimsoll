@@ -8,7 +8,7 @@ from typing import Any, TypeAlias, TypedDict, Unpack, final, overload, type_chec
 import numpy
 from numpy.typing import NDArray
 
-__all__ = ["Context", "Flags", "LimitReached", "Unsupported", "mpf"]
+__all__ = ["Context", "Flags", "LimitReached", "Unsupported", "best_build", "build", "mpf"]
 
 # All that has an exact value. NumPy's own numbers are among them.
 _Number: TypeAlias = (
@@ -18,6 +18,9 @@ _Number: TypeAlias = (
 _mpf: TypeAlias = mpf
 _Array: TypeAlias = NDArray[numpy.object_]
 _Input: TypeAlias = _Number | NDArray[Any]
+
+def build() -> str: ...
+def best_build() -> str: ...
 
 class LimitReached(Exception): ...
 class Unsupported(NotImplementedError): ...
