@@ -5,7 +5,7 @@
 //! compiler knows the length and unrolls every loop. That makes much code for each length, so it stops at 17 digits,
 //! which are 1,024 bits and one digit more to round with.
 //!
-//! All functions for a list of digits give `false` if it is longer than that.
+//! All functions for lists of digits give `false` or nothing if they are longer than that.
 
 use crate::divide::TopTwo;
 
@@ -64,7 +64,7 @@ macro_rules! with_length {
     (@ $length:expr, $n:ident => $call:expr; $($value:literal)*) => {
         match $length {
             $($value => { const $n: usize = $value; $call })*
-            _ => false,
+            _ => Default::default(),
         }
     };
 }
@@ -90,14 +90,26 @@ pub(crate) fn square_high(out: &mut [u64], a: &[u64]) -> bool {
 }
 
 /// What [`quotient_high`](crate::quotient_high) finds, but `dividend` stays as it is. `top` has the two highest digits
-/// of the divisor. This also gives `false` in the rare cases that need a digit to be put right.
+/// of the divisor. Gives what is left of the columns from n - 1 on, or nothing in the rare cases that need a digit to
+/// be put right.
 pub(crate) fn quotient_high(
     quotient: &mut [u64],
     dividend: &[u64],
     divisor: &[u64],
     top: TopTwo,
-) -> bool {
+) -> Option<u128> {
     with_length!(quotient.len(), N => quotient_of::<N>(quotient, dividend, divisor, top))
+}
+
+/// Turns the dividend of [`quotient_high`] into the remainder, by subtracting the columns below n - 1 as well. `left`
+/// is what that function gave. Says whether the remainder is below zero. Then the digits above it are all ones.
+pub(crate) fn subtract_low(
+    dividend: &mut [u64],
+    left: u128,
+    quotient: &[u64],
+    divisor: &[u64],
+) -> bool {
+    with_length!(quotient.len(), N => rest_of::<N>(dividend, left, quotient, divisor))
 }
 
 /// `a * b` from column `FROM` on, without what the columns below would hand on.
@@ -148,13 +160,12 @@ fn square_from<const N: usize, const FROM: usize>(out: &mut [u64], a: &[u64]) ->
 /// At the last column, n - 1, nothing from there on is missing, and what is left is neither below zero nor as large as
 /// the highest two digits of the divisor. The bound of [`quotient_high`](crate::quotient_high) needs no more than that.
 #[inline(never)]
-#[expect(unused_assignments, reason = "nobody needs what the last digit leaves")]
 fn quotient_of<const N: usize>(
     quotient: &mut [u64],
     dividend: &[u64],
     divisor: &[u64],
     top: TopTwo,
-) -> bool {
+) -> Option<u128> {
     let (quotient, dividend, divisor) =
         (&mut quotient[..N], &dividend[..2 * N + 1], &divisor[..N + 1]);
     let mut left = u128::from(dividend[2 * N]) << 64 | u128::from(dividend[2 * N - 1]);
@@ -169,12 +180,36 @@ fn quotient_of<const N: usize>(
             let (low, borrow) = dividend[N + i - 1].overflowing_sub(sum.0);
             let (high, is_negative) = left.overflowing_sub(sum.1 + u128::from(borrow));
             if is_negative || high >= top.value {
-                return false;
+                return None;
             }
             (quotient[i], left) = top.divide(high, low);
         }
     });
-    true
+    Some(left)
+}
+
+#[inline(never)]
+fn rest_of<const N: usize>(
+    dividend: &mut [u64],
+    left: u128,
+    quotient: &[u64],
+    divisor: &[u64],
+) -> bool {
+    let (dividend, quotient, divisor) = (&mut dividend[..2 * N + 1], &quotient[..N], &divisor[..N]);
+    let (mut sum, mut borrow) = (Sum::default(), false);
+    for_each_column!(K => {
+        if K + 1 < N {
+            for i in 0..K + 1 {
+                sum.add(quotient[i], divisor[K - i]);
+            }
+            (dividend[K], borrow) = dividend[K].borrowing_sub(sum.next(), borrow);
+        }
+    });
+    let sum = (u128::from(sum.0) | sum.1 << 64) + u128::from(borrow);
+    let (left, is_negative) = left.overflowing_sub(sum);
+    (dividend[N - 1], dividend[N]) = (left as u64, (left >> 64) as u64);
+    dividend[N + 1..].fill(if is_negative { u64::MAX } else { 0 });
+    is_negative
 }
 
 #[cfg(test)]

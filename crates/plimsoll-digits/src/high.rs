@@ -40,8 +40,9 @@ pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> 
         return Ok(());
     }
     // The upper `large` digits of both are multiplied in full, and short products add what one of the lower
-    // `small` digits is part of. 2 * small < n, so nothing that counts is made of two lower digits.
-    let small = 3 * n / 10;
+    // `small` digits is part of. 2 * small < n, so nothing that counts is made of two lower digits. Up to 17 of them
+    // are fast, and otherwise 3/10 is about the best.
+    let small = if n < 72 { (n / 2 - 1).min(17) } else { 3 * n / 10 };
     let large = n - small;
     let mut part = limits.zeros(2 * large)?;
     multiply(&mut part, &a[small..], &b[small..], limits)?;
@@ -77,7 +78,8 @@ pub fn square_high(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
         out.copy_from_slice(&full[n - 2..]);
         return Ok(());
     }
-    let small = 3 * n / 10;
+    // Both short products are the same here, so one is enough, and it may be as large as possible.
+    let small = n / 2 - 1;
     let large = n - small;
     let mut part = limits.zeros(2 * large)?;
     square(&mut part, &a[small..], limits)?;

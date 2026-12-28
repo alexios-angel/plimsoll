@@ -173,6 +173,13 @@ new = """            if is_negative {
 test = "plimsoll-digits --lib"
 
 [[break]]
+why = "the lower columns of a remainder don't hand on what they borrow"
+file = "crates/plimsoll-digits/src/columns.rs"
+old = "    let sum = (u128::from(sum.0) | sum.1 << 64) + u128::from(borrow);"
+new = "    let sum = u128::from(sum.0) | sum.1 << 64;"
+test = "plimsoll-digits --lib"
+
+[[break]]
 why = "nobody mends a quotient that is too large"
 file = "crates/plimsoll-digits/src/divide.rs"
 old = "    while is_negative {"

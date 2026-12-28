@@ -204,9 +204,11 @@ fn divide_normal(
     // digits, less than the two highest digits of D are left in the columns from n - 1 on. So A < (q + 1) * D, and
     // since these are whole numbers, digits below them can't change that.
     if n >= MENDED && divisor.len() > n {
-        let skip = divisor.len() - n - 1;
-        if columns::quotient_high(quotient, &rest[skip..], &divisor[skip..], top) {
-            return subtract_and_mend(quotient, rest, (divisor, divisor), limits);
+        let (lower, upper) = divisor.split_at(divisor.len() - n - 1);
+        let part = &mut rest[lower.len()..];
+        if let Some(left) = columns::quotient_high(quotient, part, upper, top) {
+            let is_negative = columns::subtract_low(part, left, quotient, upper);
+            return subtract_and_mend(quotient, rest, (lower, divisor), is_negative, limits);
         }
     }
     if n < DIVISION || divisor.len() < half + 2 {
@@ -226,19 +228,24 @@ fn divide_normal(
     divide_half(low, &mut rest[..half + divisor.len()], (divisor, half), top, limits)
 }
 
-/// Subtracts a guessed quotient times `part` from the rest, where `part` is what the guess didn't take off yet. If
-/// too little was left, the guess was too large, and is made smaller until the rest isn't below zero any more.
+/// Subtracts a guessed quotient times `lower` from the rest, which are the digits of the divisor that the guess didn't
+/// look at. If the rest is below zero then, or `is_negative` says that it was before, the guess was too large. It gets
+/// smaller until the rest isn't below zero any more.
 ///
 /// A guess must never be too small. Those that come here are too large by two at most, so the loop ends soon.
 fn subtract_and_mend(
     quotient: &mut [u64],
     rest: &mut [u64],
-    (part, divisor): (&[u64], &[u64]),
+    (lower, divisor): (&[u64], &[u64]),
+    mut is_negative: bool,
     limits: &Limits,
 ) -> Result<()> {
-    let mut product = limits.zeros(quotient.len() + part.len())?;
-    multiply(&mut product, quotient, part, limits)?;
-    let mut is_negative = subtract_from(rest, &product);
+    if !lower.is_empty() {
+        let mut product = limits.zeros(quotient.len() + lower.len())?;
+        multiply(&mut product, quotient, lower, limits)?;
+        // A number below zero has ones above it here, so it is too large to go below zero once more.
+        is_negative |= subtract_from(rest, &product);
+    }
     while is_negative {
         subtract_one(quotient);
         is_negative = !add_to(rest, divisor);
@@ -337,7 +344,7 @@ fn divide_half(
         subtract_from(&mut upper[quotient.len()..], high);
         add_to(upper, high);
     }
-    subtract_and_mend(quotient, rest, (low, divisor), limits)
+    subtract_and_mend(quotient, rest, (low, divisor), false, limits)
 }
 
 /// Finds one digit of the quotient after the other, as on paper (Knuth, "The Art of Computer
@@ -415,7 +422,7 @@ fn quotient_part(
     limits: &Limits,
 ) -> Result<()> {
     let n = quotient.len();
-    if columns::quotient_high(quotient, rest, divisor, top) {
+    if columns::quotient_high(quotient, rest, divisor, top).is_some() {
         return Ok(());
     }
     if n < SHORT_DIVISION {
@@ -561,7 +568,7 @@ mod tests {
             inexact += usize::from(check_high(&a, &d));
             let top = TopTwo::new(d[n], d[n - 1]);
             let (mut quotient, mut exact) = (vec![0; n], vec![0; n]);
-            if columns::quotient_high(&mut quotient, &a, &d, top) {
+            if columns::quotient_high(&mut quotient, &a, &d, top).is_some() {
                 by_columns += 1;
                 divide_by_digits(&mut exact, &mut a, &d, top);
                 assert!(compare_same(&quotient, &exact).is_ge(), "too small, {n} digits");

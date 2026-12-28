@@ -15,10 +15,10 @@ pub(crate) const SQUARE_KARATSUBA: usize = either(48, 18);
 pub(crate) const TRANSFORM: usize = either(120, 170);
 pub(crate) const SQUARE_TRANSFORM: usize = either(160, 200);
 /// Upper halves from a shorter product and two short ones, instead of row by row.
-pub(crate) const MULDERS: usize = either(120, 44);
+pub(crate) const MULDERS: usize = either(120, 32);
 /// A short quotient that is nearly right and then mended, instead of an exact one from the start. There are only such
 /// quotients for up to 17 digits, so 18 means never.
-pub(crate) const MENDED: usize = either(18, 8);
+pub(crate) const MENDED: usize = either(18, 6);
 /// Division by halves instead of one digit at a time.
 pub(crate) const DIVISION: usize = either(112, 18);
 pub(crate) const SHORT_DIVISION: usize = either(200, 18);
