@@ -41,6 +41,8 @@ def main() -> None:
     parser.add_argument("--count", type=int, default=1_000_000, help="how many questions")
     parser.add_argument("--seed", type=int, default=1, help="where the random numbers start")
     options = parser.parse_args()
+    if subprocess.run(["podman", "image", "exists", "plimsoll-judges"]).returncode:
+        subprocess.run([str(ROOT / "benchmarks/judges/build")], check=True)
     names = ",".join(options.names) or "all"
     processes = []
     for place, setting in enumerate(CODE):
