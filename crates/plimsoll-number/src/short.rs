@@ -84,7 +84,11 @@ impl Context {
         }
         let direction = if is_exact { Equal } else { direction(grows, is_negative) };
         if N > INLINE {
-            out.prepare(self.precision, &self.limits)?.copy_from_slice(&digits);
+            match &mut out.digits {
+                Digits::There(old) if old.len() == N => old.copy_from_slice(&digits),
+                // So few digits don't count towards a limit.
+                other => *other = Digits::There(digits.to_vec()),
+            }
         } else if let Digits::Here(count, all) = &mut out.digits {
             *count = N as u8;
             all[..N].copy_from_slice(&digits);
