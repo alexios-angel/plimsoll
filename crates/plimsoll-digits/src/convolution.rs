@@ -1,291 +1,351 @@
-//! Products of long lists through the transform: modulo a few primes first, and then the true numbers
-//! from their remainders.
+//! Products of long numbers through the transform.
 //!
-//! From Sorrel, crates/sorrel-word/src/convolution.rs (Alexios Angel, 2026, LGPL-3.0-or-later), for
-//! products of numbers only.
+//! A number is cut into coefficients of a few bits. The product of the two polynomials then has the coefficients of the
+//! product, which only have to be put together with their carries. The coefficients c_0 to c_(2n - 1) are real, so half
+//! of a complex transform would be wasted on them. Instead, c_j + i * c_(n + j) is taken as coefficient j of a
+//! polynomial with n complex coefficients: that is the remainder modulo x^n - i, and it says everything about the
+//! remainder modulo x^2n + 1, because the one modulo x^n + i is its mirror image. (Percival, "Rapid multiplication
+//! modulo the sum and difference of highly composite numbers", Mathematics of Computation 72, 2003.)
+//!
+//! **Why the result is exact.** The coefficients are whole numbers of both signs, at most 2^(w - 1) in size. Together,
+//! both numbers have at most 2 * n + 4 that aren't 0. So |a| * |b| is at most 2^(2 * w - 2) * (n + 2), and transform.rs
+//! shows that a coefficient of the product is wrong by less than (36 * steps + 21) * 2^-53 times that. [`Shape`] keeps
+//! this below 1/2, and then rounding to a whole number gives the true one.
 
-use crate::transform::{Arithmetic, Fastest, Table, length};
-use plimsoll_base::{Limits, Result};
+use crate::basic::{add_to, subtract_from};
+use crate::transform::{FIRST_POWERS, Four, Other, Roots, fuse};
+use plimsoll_base::{Error, Limits, Memory, Result, Stop};
+use std::array::from_fn;
 
-/// A large number, cut into coefficients of so many bits.
-struct Cuts<'a> {
-    digits: &'a [u64],
+/// No product may have more digits, because the proof ends there. It would need over 30 terabytes.
+const LONGEST: u64 = 1 << 36;
+
+/// The lengths for one product.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Shape {
+    /// The complex coefficients, four at a time.
+    fours: usize,
+    /// The coefficients of a block that is multiplied directly, and the number of these blocks for each lane.
+    last: usize,
+    blocks: usize,
+    /// The bits of a coefficient.
     width: usize,
+    /// The digits for an eighth of all coefficients.
+    section: usize,
 }
 
-impl Cuts<'_> {
-    fn count(&self) -> usize {
-        (64 * self.digits.len()).div_ceil(self.width)
+const TWO_52: f64 = (1u64 << 52) as f64;
+
+impl Shape {
+    /// The shortest one that has room for so many digits.
+    fn new(digits: usize) -> Result<Shape> {
+        if digits as u64 > LONGEST {
+            return Err(Error::Stopped(Stop::Memory));
+        }
+        let mut blocks = 4;
+        loop {
+            for (last, blocks) in [(4, blocks), (5, blocks), (3, 2 * blocks)] {
+                let shape = Shape::with(last, blocks);
+                if 8 * shape.section >= digits {
+                    return Ok(shape);
+                }
+            }
+            blocks *= 2;
+        }
     }
 
-    fn load<A: Arithmetic>(&self, table: &Table<A>, out: &mut [A::Value]) {
-        let digit = |i: usize| u128::from(self.digits.get(i).copied().unwrap_or(0));
-        let mask = u64::MAX >> (64 - self.width);
+    fn with(last: usize, blocks: usize) -> Shape {
+        let fours = last * blocks;
+        let steps = 1 + u64::from(blocks.ilog2().div_ceil(2));
+        // The error is below 1/2 if 2^(2 * width - 2) * bound is below 2^52, and bound is below 2^(1 + its logarithm).
+        let bound = (36 * steps + 21) * (4 * fours as u64 + 2);
+        let mut width = ((53 - bound.ilog2() as usize) / 2).min(18);
+        // Each section begins with a new digit. There are at least 16 fours, so 16 bits are always right.
+        while !(fours * width).is_multiple_of(64) {
+            width -= 1;
+        }
+        Shape { fours, last, blocks, width, section: fours * width / 64 }
+    }
+
+    /// Puts the values of a number behind those that are there. `room` has 8 sections.
+    fn load(&self, values: &mut Vec<Four>, digits: &[u64], room: &mut [u64]) {
+        let start = values.len();
+        let half = 4 * self.section;
+        let used = if digits.len() > half { 2 * half } else { half };
+        let (low, high) = room[..used].split_at_mut(digits.len());
+        low.copy_from_slice(digits);
+        high.fill(0);
+        let carry = self.add_halves(&mut room[..used]);
+        let mut fields = [[0.0; 4]; 64];
+        for first in (0..self.fours).step_by(64) {
+            for &x in self.cut(&room[..half], first, &mut fields) {
+                values.push(combine(x));
+            }
+        }
+        if used > half {
+            for first in (0..self.fours).step_by(64) {
+                let fields = self.cut(&room[half..used], first, &mut fields);
+                for (value, &x) in values[start + first..].iter_mut().zip(fields) {
+                    *value = value.add(combine(x).times_i());
+                }
+            }
+        } else if carry {
+            // Coefficient n is 1, which is an imaginary 1 at place 0.
+            values[start].im = values[start].im.map(|x| x + 1.0);
+        }
+    }
+
+    /// Adds half of 2^width at every place. Whoever subtracts it again after cutting the number gets coefficients of
+    /// both signs. The carry comes back.
+    fn add_halves(&self, x: &mut [u64]) -> bool {
+        let width = self.width;
+        let ones = (0..64).step_by(width).fold(0, |ones, place| ones | 1 << place);
+        // The highest bit of each coefficient. In the next digit, they are 64 places lower.
+        let (mut first, mut carry) = (width - 1, false);
+        let step = width - 64 % width;
+        for x in x {
+            (*x, carry) = x.carrying_add(ones << first, carry);
+            first += step;
+            first -= if first >= width { width } else { 0 };
+        }
+        carry
+    }
+
+    /// Cuts up to 64 coefficients out of each quarter of `digits`, from the place `first` on, which is a multiple of 64.
+    /// Those of the four quarters stand next to each other.
+    ///
+    /// Here and in `store`, each loop does one simple thing with whole arrays, so that the compiler uses vectors.
+    fn cut<'a>(&self, digits: &[u64], first: usize, out: &'a mut [[f64; 4]; 64]) -> &'a [[f64; 4]] {
+        let (width, section) = (self.width, self.section);
+        let out = &mut out[..(self.fours - first).min(64)];
+        // Row k gets the bits from 32 * k to 32 * k + 63. No coefficient has more than 18, so one row is enough for it.
+        let mut rows = [[0; 4]; 37];
+        let used = out.len() * width / 64;
+        for (i, row) in rows.iter_mut().step_by(2).take(used).enumerate() {
+            *row = from_fn(|t| digits[t * section + first / 64 * width + i]);
+        }
+        for i in (0..2 * used).step_by(2) {
+            rows[i + 1] = from_fn(|t| rows[i][t] >> 32 | rows[i + 2][t] << 32);
+        }
+        let mask = u64::MAX >> (64 - width);
+        // As the lower bits of a floating-point number, a whole number is 2^52 too large.
+        let too_large = TWO_52 + (1u64 << (width - 1)) as f64;
         for (i, out) in out.iter_mut().enumerate() {
-            let place = i * self.width;
-            let two = digit(place / 64) | digit(place / 64 + 1) << 64;
-            *out = table.arithmetic.load((two >> (place % 64)) as u64 & mask);
+            let (row, shift) = (&rows[i * width / 32], i * width % 32);
+            *out = row.map(|x| f64::from_bits(x >> shift & mask | TWO_52.to_bits()) - too_large);
+        }
+        out
+    }
+
+    /// The product of `x` and `y`, times a power of two that `store` takes away.
+    fn convolve(&self, roots: &Roots, x: &mut [Four], y: Other, limits: &Limits) -> Result<()> {
+        let block = (0, Four::ZERO);
+        match self.last {
+            3 => roots.convolve::<3>(x, y, block, limits),
+            4 => roots.convolve::<4>(x, y, block, limits),
+            _ => roots.convolve::<5>(x, y, block, limits),
         }
     }
-}
 
-/// Products of two polynomials modulo several primes.
-struct Engine<A: Arithmetic> {
-    tables: Vec<Table<A>>,
-    points: usize,
-}
-
-/// How large numbers can be so that these many primes tell them apart, in bits. Two bits are left over
-/// for `Joiner`.
-fn capacity<A: Arithmetic>(primes: usize) -> usize {
-    (A::BITS * primes as f64) as usize - 2
-}
-
-/// How many places are turned into words at once.
-const BLOCK: usize = 64;
-
-impl<A: Arithmetic> Engine<A> {
-    fn new(coefficients: usize, primes: usize) -> Engine<A> {
-        let points = length(coefficients);
-        let tables = A::PRIMES[..primes].iter().map(|&p| Table::new(p, points)).collect();
-        Engine { tables, points }
-    }
-
-    /// The bytes for the lists of values, which are by far the largest part.
-    fn bytes(coefficients: usize, primes: usize) -> usize {
-        (primes + 2) * length(coefficients) * size_of::<A::Value>()
-    }
-
-    fn values(&self, table: &Table<A>, a: &Cuts<'_>, limits: &Limits) -> Result<Vec<A::Value>> {
-        let mut x = vec![A::Value::default(); self.points];
-        a.load(table, &mut x[..a.count()]);
-        table.forward(&mut x, a.count(), limits)?;
-        Ok(x)
-    }
-
-    /// The remainders of the product modulo each prime, times the factor that `Joiner` wants. There is
-    /// no second factor when a number is squared.
-    fn product(
-        &self,
-        a: &Cuts<'_>,
-        b: Option<Cuts<'_>>,
-        limits: &Limits,
-    ) -> Result<Vec<Vec<A::Value>>> {
-        let mut results = Vec::with_capacity(self.tables.len());
-        for (i, table) in self.tables.iter().enumerate() {
-            let mut x = self.values(table, a, limits)?;
-            let y = b.as_ref().map(|b| self.values(table, b, limits)).transpose()?;
-            multiply_values(table, &mut x, y.as_deref(), self.share(i));
-            table.backward(&mut x, limits)?;
-            results.push(x);
-        }
-        Ok(results)
-    }
-
-    /// The inverse of the product of all other primes.
-    fn share(&self, i: usize) -> u64 {
-        let p = self.tables[i].prime;
-        let others =
-            self.tables.iter().map(|table| table.prime.value()).filter(|&q| q != p.value());
-        p.inverse(others.fold(1, |all, q| p.mul(all, p.reduce(q))))
-    }
-
-    /// The remainders of some neighbours as words, one row for each prime.
-    fn words(&self, lists: &[Vec<A::Value>], start: usize) -> [[u64; BLOCK]; 8] {
-        let mut words = [[0; BLOCK]; 8];
-        for ((row, list), table) in words.iter_mut().zip(lists).zip(&self.tables) {
-            for (word, &x) in row.iter_mut().zip(&list[start..]) {
-                *word = table.arithmetic.store(x);
+    /// Undoes the first step, and puts the coefficients together. `out` has 8 sections. What goes above them comes back.
+    fn store(&self, values: &[Four], out: &mut [u64]) -> i64 {
+        let width = self.width;
+        // Adding this rounds a value to a whole number, after the factor that the transform left. The number is then in
+        // the lower bits, plus 2^51. That is a multiple of 2^width, so it doesn't change what is cut off, only the carry.
+        let rounder = 1.5 * TWO_52 * (4 * self.blocks) as f64;
+        const PLUS: u64 = 1 << 51;
+        let offset = rounder.to_bits() - PLUS + (PLUS >> width);
+        let mask = u64::MAX >> (64 - width);
+        let mut words = [[0; 8]; 64];
+        let mut rows = [[0; 8]; 18];
+        let mut sum = [PLUS; 8];
+        for (block, values) in values.chunks(64).enumerate() {
+            for (words, value) in words.iter_mut().zip(values) {
+                let x = separate(value);
+                *words = from_fn(|i| {
+                    let x = if i < 4 { x.re[i] } else { x.im[i - 4] };
+                    (x + rounder).to_bits() - offset
+                });
+            }
+            let (mut ready, mut used, mut row) = ([0; 8], 0, 0);
+            for words in &words[..values.len()] {
+                sum = from_fn(|i| words[i] + (sum[i] >> width));
+                let field = sum.map(|x| x & mask);
+                ready = from_fn(|i| ready[i] | field[i] << used);
+                used += width;
+                if used >= 64 {
+                    used -= 64;
+                    rows[row] = ready;
+                    ready = field.map(|x| x >> (width - used));
+                    row += 1;
+                }
+            }
+            for (i, out) in out.chunks_exact_mut(self.section).enumerate() {
+                for (out, row) in out[block * width..].iter_mut().zip(&rows[..row]) {
+                    *out = row[i];
+                }
             }
         }
-        words
+        // What is left of each section belongs to the next one.
+        let mut above = 0;
+        for (i, sum) in (1..).zip(sum) {
+            let carry = (sum >> width) as i64 - (PLUS >> width) as i64;
+            let out = &mut out[i * self.section..];
+            above += if out.is_empty() { carry } else { add_signed(out, carry) };
+        }
+        above
     }
 }
 
-/// The product at each point, times what undoes the transform.
-fn multiply_values<A: Arithmetic>(
-    table: &Table<A>,
-    x: &mut [A::Value],
-    y: Option<&[A::Value]>,
-    share: u64,
-) {
-    let f = table.arithmetic;
-    let mut place = 0;
-    for (count, scale) in table.scales(x.len()) {
-        let scale = f.root(table.prime.mul(scale, share));
-        let part = &mut x[place..place + count];
-        match y {
-            Some(y) => part
-                .iter_mut()
-                .zip(&y[place..])
-                .for_each(|(x, &y)| *x = f.product(f.mul(*x, scale), y)),
-            None => part.iter_mut().for_each(|x| *x = f.product(f.mul(*x, scale), *x)),
-        }
-        place += count;
-    }
+/// Adds a small number of any sign. The carry comes back.
+fn add_signed(x: &mut [u64], small: i64) -> i64 {
+    let size = [small.unsigned_abs()];
+    if small < 0 { -i64::from(subtract_from(x, &size)) } else { i64::from(add_to(x, &size)) }
 }
 
-/// Finds a number x from its remainders modulo the primes p.
-///
-/// Let P be the product of all primes, and let t be x / (P / p) modulo p. Then x is the sum of all
-/// t * (P / p), minus a multiple of P. The sum of all t / p says which multiple: it is x / P plus a whole
-/// number, and x / P is known to be small.
-struct Joiner<const WORDS: usize> {
-    /// The products of all other primes, for each prime.
-    others: Vec<[u64; WORDS]>,
-    reciprocals: Vec<f64>,
-    /// 0, 1, 2, ... times the product of all primes.
-    multiples: Vec<[u64; WORDS]>,
-}
-
-fn product_of<const WORDS: usize>(numbers: impl Iterator<Item = u64>) -> [u64; WORDS] {
-    let mut all = [0; WORDS];
-    all[0] = 1;
-    for number in numbers {
-        let mut carry = 0;
-        for digit in &mut all {
-            (*digit, carry) = u64::carrying_mul(*digit, number, carry);
-        }
-    }
-    all
-}
-
-/// Rounding errors are far below this, and the numbers are at most a quarter of the way to 1.
-const TINY: f64 = 1e-6;
-
-impl<const WORDS: usize> Joiner<WORDS> {
-    fn new(primes: &[u64]) -> Joiner<WORDS> {
-        let others = |p: &u64| product_of(primes.iter().copied().filter(|q| q != p));
-        let all = product_of(primes.iter().copied());
-        let mut multiples = vec![[0; WORDS]];
-        for i in 0..primes.len() {
-            let mut next = multiples[i];
-            add(&mut next, &all);
-            multiples.push(next);
-        }
-        Joiner {
-            others: primes.iter().map(others).collect(),
-            reciprocals: primes.iter().map(|&p| 1.0 / p as f64).collect(),
-            multiples,
-        }
-    }
-
-    /// The number itself, from 0 to P / 4. Its remainders are at one place of all rows.
-    #[inline(always)]
-    fn join(&self, words: &[[u64; BLOCK]; 8], place: usize) -> [u64; WORDS] {
-        let mut sum = [0u64; WORDS];
-        let mut wraps = TINY;
-        for ((row, other), reciprocal) in words.iter().zip(&self.others).zip(&self.reciprocals) {
-            let t = row[place % BLOCK];
-            wraps += t as f64 * reciprocal;
-            let mut carry = 0;
-            for (sum, &digit) in sum.iter_mut().zip(other) {
-                (*sum, carry) = digit.carrying_mul_add(t, *sum, carry);
-            }
-        }
-        subtract(&mut sum, &self.multiples[wraps as usize]);
-        sum
-    }
-}
-
+/// The sums of x_t * y_k^t over t, for the four numbers y of the first step.
 #[inline(always)]
-fn add<const WORDS: usize>(sum: &mut [u64; WORDS], b: &[u64; WORDS]) {
-    let mut carry = false;
-    for (sum, &b) in sum.iter_mut().zip(b) {
-        (*sum, carry) = sum.carrying_add(b, carry);
+fn combine(x: [f64; 4]) -> Four {
+    let mut sum = Four { re: [x[0]; 4], im: [0.0; 4] };
+    for t in 1..4 {
+        for k in 0..4 {
+            sum.re[k] = fuse(x[t], TURNED[t].re[k], sum.re[k]);
+            sum.im[k] = fuse(x[t], TURNED[t].im[k], sum.im[k]);
+        }
     }
+    sum
 }
 
+/// Number k of entry t is y_k^t.
+const TURNED: &[Four; 4] = &{
+    let mut out = [Four::ZERO; 4];
+    let mut i = 0;
+    while i < 16 {
+        let (k, t) = (i / 4, i % 4);
+        out[t].re[k] = FIRST_POWERS[k].re[t];
+        out[t].im[k] = FIRST_POWERS[k].im[t];
+        i += 1;
+    }
+    out
+};
+
+/// Undoes `combine`, times 4: the sums of v_k / y_k^t over k.
 #[inline(always)]
-fn subtract<const WORDS: usize>(sum: &mut [u64; WORDS], b: &[u64; WORDS]) {
-    let mut borrow = false;
-    for (sum, &b) in sum.iter_mut().zip(b) {
-        (*sum, borrow) = sum.borrowing_sub(b, borrow);
-    }
+fn separate(v: &Four) -> Four {
+    // The four numbers y are s times 1, -1, i and -i. So all sums come from four, and then only s^t is missing.
+    let ([a, b, c, d], [e, f, g, h]) = (v.re, v.im);
+    let (even, odd) = ([a + b, a - b], [e + f, e - f]);
+    let (sum, rest) = ([c + d, g - h], [g + h, d - c]);
+    let re = [even[0] + sum[0], even[1] + sum[1], even[0] - sum[0], even[1] - sum[1]];
+    let im = [odd[0] + rest[0], odd[1] + rest[1], odd[0] - rest[0], odd[1] - rest[1]];
+    Four { re, im }.undo_mul(FIRST_POWERS[0])
 }
 
-fn bits(n: usize) -> usize {
-    (usize::BITS - n.leading_zeros()) as usize
-}
-
-/// The product of two large numbers, given by their digits of 64 bits, lowest first. `out` has room for
-/// the digits of both.
+/// The product of two numbers, or the square if both are the same list. `out` has room for the digits of both.
 pub(crate) fn multiply_digits(
     out: &mut [u64],
     a: &[u64],
     b: &[u64],
     limits: &Limits,
 ) -> Result<()> {
-    multiply_digits_with::<Fastest>(out, a, b, limits)
-}
-
-/// The best way to cut a product of so many digits: a number of primes, and the bits of a coefficient,
-/// at most 64. The fewest points for all primes together win.
-fn best_cut<A: Arithmetic>(digits: usize) -> (usize, usize) {
-    // The number of points depends on the width, but its logarithm hardly does.
-    let count = bits(2 * digits + 16) + 1;
-    let cut = |primes| (primes, ((capacity::<A>(primes) - count) / 2).min(64));
-    let cost = |&(primes, width): &(usize, usize)| primes * length((64 * digits).div_ceil(width));
-    [cut(2), cut(3)].into_iter().min_by_key(cost).unwrap_or(cut(3))
-}
-
-fn multiply_digits_with<A: Arithmetic>(
-    out: &mut [u64],
-    a: &[u64],
-    b: &[u64],
-    limits: &Limits,
-) -> Result<()> {
-    let (primes, width) = best_cut::<A>(a.len() + b.len());
-    let count = (64 * (a.len() + b.len())).div_ceil(width);
-    let _room = limits.room(Engine::<A>::bytes(count, primes))?;
-    let engine = Engine::<A>::new(count, primes);
-    let second = (!std::ptr::eq(a, b)).then_some(Cuts { digits: b, width });
-    let lists = engine.product(&Cuts { digits: a, width }, second, limits)?;
-    out.fill(0);
-    add_up(out, &engine, &lists, (count, width));
+    let mut factor = Factor::new(b, out.len(), limits)?;
+    if !std::ptr::eq(a, b) {
+        return factor.multiply(out, a);
+    }
+    let Factor { shape, roots, values, digits, .. } = &mut factor;
+    shape.convolve(roots, values, Other::Same, limits)?;
+    let above = shape.store(values, digits);
+    finish(digits, above);
+    out.copy_from_slice(&digits[..out.len()]);
     Ok(())
 }
 
-/// Adds the coefficients up at their places. What doesn't fit into one place goes on to the next.
-fn add_up<A: Arithmetic>(
-    out: &mut [u64],
-    engine: &Engine<A>,
-    lists: &[Vec<A::Value>],
-    (count, width): (usize, usize),
-) {
-    let joiner = Joiner::<3>::new(&A::PRIMES[..lists.len()]);
-    let mut carry = [0u64; 3];
-    for start in (0..count).step_by(BLOCK) {
-        let words = engine.words(lists, start);
-        for place in start..count.min(start + BLOCK) {
-            add(&mut carry, &joiner.join(&words, place));
-            put(out, place * width, width, &mut carry);
+/// A number that others are multiplied with. Its transform is computed only once.
+///
+/// The products are computed modulo B^m + 1, where B is 2^64 and m is the number of digits. So a longer product can
+/// be had for less, if it is known up to a multiple of that.
+pub(crate) struct Factor<'a> {
+    shape: Shape,
+    roots: Roots<'a>,
+    values: Memory<'a, Four>,
+    is_transformed: bool,
+    /// Memory for the values of the other number, and for m digits.
+    others: Memory<'a, Four>,
+    digits: Memory<'a, u64>,
+    limits: &'a Limits,
+}
+
+impl<'a> Factor<'a> {
+    /// For results of up to `digits` digits. Neither this number nor another one may be longer than that.
+    pub fn new(number: &[u64], digits: usize, limits: &'a Limits) -> Result<Factor<'a>> {
+        let shape = Shape::new(digits)?;
+        let mut digits = limits.zeros(8 * shape.section)?;
+        let mut values = limits.list(shape.fours)?;
+        shape.load(&mut values, number, &mut digits);
+        Ok(Factor {
+            shape,
+            roots: Roots::new(shape.blocks, limits)?,
+            values,
+            is_transformed: false,
+            others: limits.list(0)?,
+            digits,
+            limits,
+        })
+    }
+
+    /// Puts the lowest m digits of a number into `self.digits` that is the product with `a`, plus or minus a multiple
+    /// of B^m + 1. What comes back is the number above these digits.
+    fn times(&mut self, a: &[u64]) -> Result<i64> {
+        if self.others.capacity() == 0 {
+            self.others = self.limits.list(self.shape.fours)?;
         }
+        self.others.clear();
+        self.shape.load(&mut self.others, a, &mut self.digits);
+        let values = &mut self.values;
+        let y = if self.is_transformed { Other::Ready(values) } else { Other::New(values) };
+        self.shape.convolve(&self.roots, &mut self.others, y, self.limits)?;
+        self.is_transformed = true;
+        Ok(self.shape.store(&self.others, &mut self.digits))
+    }
+
+    /// The product with `a`, which has room in `out`.
+    pub fn multiply(&mut self, out: &mut [u64], a: &[u64]) -> Result<()> {
+        let above = self.times(a)?;
+        finish(&mut self.digits, above);
+        out.copy_from_slice(&self.digits[..out.len()]);
+        Ok(())
+    }
+
+    /// Subtracts the product with `a` from `x`. What is left must be from 0 to B^m - 1.
+    pub fn subtract_product(&mut self, x: &mut [u64], a: &[u64]) -> Result<()> {
+        let above = self.times(a)?;
+        let used = x.len();
+        let Some((low, high)) = x.split_at_mut_checked(self.digits.len()) else {
+            // The product isn't longer than `x`, so there is room for it.
+            finish(&mut self.digits, above);
+            subtract_from(x, &self.digits[..used]);
+            return Ok(());
+        };
+        // B^m is -1 here.
+        let borrow =
+            i64::from(subtract_from(low, &self.digits)) + i64::from(subtract_from(low, high));
+        high.fill(0);
+        finish(low, -above - borrow);
+        Ok(())
     }
 }
 
-/// Moves the lowest bits of a number to their place in `out`, where there are zeros so far.
-#[inline(always)]
-fn put(out: &mut [u64], place: usize, width: usize, number: &mut [u64; 3]) {
-    let part = u128::from(number[0] & u64::MAX >> (64 - width)) << (place % 64);
-    if let Some(out) = out.get_mut(place / 64) {
-        *out |= part as u64;
+/// Turns `x + above * B^m` into the number below B^m that differs from it by a multiple of B^m + 1. There must be one,
+/// which only fails for B^m itself.
+fn finish(x: &mut [u64], mut above: i64) {
+    for _ in 0..2 {
+        above = add_signed(x, -above);
     }
-    if let Some(out) = out.get_mut(place / 64 + 1) {
-        *out |= (part >> 64) as u64;
-    }
-    let [a, b, c] = *number;
-    let up = 64 - width;
-    *number = match width {
-        64 => [b, c, 0],
-        _ => [a >> width | b << up, b >> width | c << up, c >> width],
-    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transform::{Float, Whole};
     use plimsoll_base::Random;
 
     fn schoolbook(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -300,32 +360,173 @@ mod tests {
         out
     }
 
-    fn check_digits<A: Arithmetic>(a: &[u64], b: &[u64]) {
+    fn check(a: &[u64], b: &[u64]) {
         let mut out = vec![7; a.len() + b.len()];
-        multiply_digits_with::<A>(&mut out, a, b, &Limits::none()).unwrap();
-        assert_eq!(out, schoolbook(a, b), "{} by {} digits", a.len(), b.len());
+        multiply_digits(&mut out, a, b, &Limits::none()).unwrap();
+        assert!(out == schoolbook(a, b), "{} by {} digits", a.len(), b.len());
         let mut square = vec![7; 2 * a.len()];
-        multiply_digits_with::<A>(&mut square, a, a, &Limits::none()).unwrap();
-        assert_eq!(square, schoolbook(a, a), "square of {} digits", a.len());
+        multiply_digits(&mut square, a, a, &Limits::none()).unwrap();
+        assert!(square == schoolbook(a, a), "square of {} digits", a.len());
     }
 
     #[test]
-    fn products_of_digits() {
+    fn products_of_all_kinds() {
         let mut random = Random::new(8);
-        for (la, lb) in [(1, 1), (2, 1), (7, 9), (40, 41), (100, 3), (300, 299), (1000, 777)] {
-            for kind in 0..3 {
-                let (a, b) = (random.digits(la, kind), random.digits(lb, kind));
-                check_digits::<Float>(&a, &b);
-                check_digits::<Whole>(&a, &b);
+        for (m, n) in
+            [(1, 1), (2, 1), (7, 9), (40, 41), (100, 3), (300, 299), (1000, 777), (9, 700)]
+        {
+            for kind in 0..6 {
+                check(&random.digits(m, kind % 3), &random.digits(n, kind / 2));
             }
         }
     }
 
     #[test]
-    fn memory_is_limited() {
+    fn products_that_fill_every_length() {
+        let mut random = Random::new(9);
+        let mut digits = 0;
+        while digits < 3000 {
+            // The longest product for each shape, and one digit more. Here some coefficients don't fit.
+            digits = 8 * Shape::new(digits + 1).unwrap().section;
+            for kind in 0..3 {
+                for total in [digits, digits + 1] {
+                    let a = random.digits(total / 2, kind);
+                    check(&a, &random.digits(total - total / 2, kind));
+                    check(&random.digits(total - total / 5, kind), &random.digits(total / 5, kind));
+                }
+            }
+            let mut high = vec![0; digits / 2];
+            high[digits / 2 - 1] = 1 << 63;
+            check(&high, &high);
+        }
+    }
+
+    /// Everything that a factor does, for a product plus a small number.
+    fn check_factor(b: &[u64], others: [&[u64]; 2], count: usize, small: &[u64]) {
+        let limits = Limits::none();
+        let mut factor = Factor::new(b, count, &limits).unwrap();
+        for (a, zeros) in [(b, 0), (others[0], 0), (others[1], 2)] {
+            let mut x = schoolbook(a, b);
+            // One digit more for the carry.
+            x.resize(x.len().max(count) + 1 + zeros, 0);
+            assert!(!add_to(&mut x, small));
+            factor.subtract_product(&mut x, a).unwrap();
+            assert!(x.starts_with(small) && x[small.len()..].iter().all(|&x| x == 0));
+        }
+    }
+
+    #[test]
+    fn products_may_wrap_around() {
+        let mut random = Random::new(11);
+        for (i, n) in (0..).zip([1, 2, 17, 32, 33, 60, 64, 100, 140, 271, 272, 500]) {
+            for kind in 0..9 {
+                let b = random.digits(n, kind % 3);
+                let (a, c) = (random.digits(n, kind / 3), random.digits(n / 2 + 1, kind / 3));
+                // What is left has fewer digits than the shortest result. The longest one that fits is all ones.
+                let count = n + 1 + i % 3;
+                let small = random.digits(if kind == 4 { count } else { n }, kind % 3);
+                check_factor(&b, [&a, &c], count, &small);
+            }
+        }
+    }
+
+    #[test]
+    fn shapes_are_exact_and_in_order() {
+        let (mut before, mut digits) = (0, 1);
+        let longest = LONGEST.min(isize::MAX as u64 / 8) as usize;
+        while digits <= longest {
+            let shape = Shape::new(digits).unwrap();
+            let (n, w) = (4.0 * shape.fours as f64, shape.width as f64);
+            let steps = 1.0 + ((shape.blocks as f64).log2() / 2.0).ceil();
+            let error = (36.0 * steps + 21.0) * (n + 2.0) * (2.0 * w - 2.0 - 53.0).exp2();
+            assert!(error < 0.5, "{shape:?}: {error}");
+            assert!(8 * shape.section >= digits && shape.fours >= before);
+            before = shape.fours;
+            digits += digits / 9 + 1;
+        }
+        if longest as u64 == LONGEST {
+            assert_eq!(Shape::new(longest + 1), Err(Error::Stopped(Stop::Memory)));
+        }
+    }
+
+    /// The coefficients of a number, as `load` cuts it.
+    fn coefficients(shape: &Shape, digits: &[u64]) -> Vec<i128> {
+        let mut carry = 0;
+        let bit =
+            |i: usize| digits.get(i / 64).map_or(0, |digit| i128::from(digit >> (i % 64) & 1));
+        let (width, half) = (shape.width, 1 << (shape.width - 1));
+        (0..8 * shape.fours)
+            .map(|i| {
+                let x = carry + (0..width).map(|j| bit(i * width + j) << j).sum::<i128>();
+                carry = i128::from(x >= half);
+                x - carry * 2 * half
+            })
+            .collect()
+    }
+
+    /// The largest error of a coefficient before it is rounded, as a part of its bound.
+    fn worst_error(shape: Shape, a: &[u64], b: &[u64]) -> f64 {
+        let mut values = Vec::new();
+        let mut room = vec![0; 8 * shape.section];
+        shape.load(&mut values, a, &mut room);
+        shape.load(&mut values, b, &mut room);
+        let (x, y) = values.split_at_mut(shape.fours);
+        let limits = Limits::none();
+        let roots = Roots::new(shape.blocks, &limits).unwrap();
+        shape.convolve(&roots, x, Other::New(y), &limits).unwrap();
+        let (a, b) = (coefficients(&shape, a), coefficients(&shape, b));
+        let count = a.len();
+        let mut product = vec![0i128; count];
+        for (i, &x) in a.iter().enumerate().filter(|(_, x)| **x != 0) {
+            for (j, &y) in b.iter().enumerate() {
+                if i + j < count {
+                    product[i + j] += x * y
+                } else {
+                    product[i + j - count] -= x * y
+                }
+            }
+        }
+        let size = |x: &[i128]| (x.iter().map(|x| x * x).sum::<i128>() as f64).sqrt();
+        let steps = 1.0 + (shape.blocks.ilog2().div_ceil(2)) as f64;
+        let bound = (36.0 * steps + 21.0) * size(&a) * size(&b) / 2f64.powi(53);
+        let factor = (4 * shape.blocks) as f64;
+        let mut worst = 0f64;
+        for (i, value) in x.iter().enumerate() {
+            let x = separate(value);
+            for t in 0..4 {
+                let place = t * shape.fours + i;
+                // The true value is a whole number below 2^52, so the difference is exact.
+                worst = worst.max((x.re[t] / factor - product[place] as f64).abs());
+                worst =
+                    worst.max((x.im[t] / factor - product[4 * shape.fours + place] as f64).abs());
+            }
+        }
+        worst / bound
+    }
+
+    #[test]
+    fn real_errors_stay_below_their_bound() {
+        let mut random = Random::new(10);
+        let mut worst = 0f64;
+        for (last, blocks) in [(4, 4), (5, 8), (3, 16), (4, 64), (5, 32), (3, 256), (4, 512)] {
+            let shape = Shape::with(last, blocks);
+            let digits = 4 * shape.section;
+            for kind in 0..3 {
+                let (a, b) = (random.digits(digits, kind), random.digits(digits - 1, kind));
+                worst = worst.max(worst_error(shape, &a, &b));
+            }
+        }
+        println!("The largest error of a coefficient is {worst:.3} of its bound.");
+        assert!(worst < 1.0);
+    }
+
+    #[test]
+    fn memory_and_time_are_limited() {
         let a = vec![1; 1 << 14];
         let mut out = vec![0; 1 << 15];
         let limits = Limits::none().with_bytes(100_000);
+        assert!(multiply_digits(&mut out, &a, &a, &limits).is_err());
+        let limits = Limits::none().with_seconds(0.0).unwrap();
         assert!(multiply_digits(&mut out, &a, &a, &limits).is_err());
     }
 }

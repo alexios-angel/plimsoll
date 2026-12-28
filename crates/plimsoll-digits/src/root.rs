@@ -13,7 +13,7 @@ use crate::basic::{
 };
 use crate::divide::{divide_normalized, quotient_high};
 use crate::fixed::root_of_pair;
-use crate::multiply::{multiply, square};
+use crate::multiply::{multiply, square, subtract_product};
 use crate::switch::ROOT_NEWTON;
 use plimsoll_base::{Limits, Result};
 
@@ -164,15 +164,12 @@ fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     subtract_one(&mut w);
     let mut power = limits.zeros(2 * h)?;
     square(&mut power, &w, limits)?;
-    let mut product = limits.zeros(2 * h + n + 2)?;
-    multiply(&mut product, &power, &a[a.len() - n - 2..], limits)?;
-    // This is (1 - e) / 4. Only the digits of e / 4 with a weight of at least B^-(n + 2) count, and those before
-    // the first h - 1 are 0. Adding all bits turned over is one unit less than subtracting, which is cut off, too.
-    let error = &mut product[2 * h..];
-    let top = error.len() - 1;
-    error[top] ^= 3 << 62;
-    error.iter_mut().for_each(|digit| *digit = !*digit);
-    let error = &error[..n + 3 - h];
+    // The product with a is (1 - e) / 4, so this leaves e / 4, whose first h - 1 digits are 0. Only those with a weight
+    // of at least B^-(n + 2) count.
+    let mut error = limits.zeros(2 * h + n + 2)?;
+    error[2 * h + n + 1] = 1 << 62;
+    subtract_product(&mut error, (&power, &a[a.len() - n - 2..]), h + n + 3, limits)?;
+    let error = &error[2 * h..h + n + 3];
     // The change is w * e / 2, which is twice the product of w and e / 4.
     let mut change = limits.zeros(n + 3)?;
     multiply(&mut change, error, &w, limits)?;
@@ -188,8 +185,34 @@ fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::basic::{compare, subtract};
+    use crate::divide::divide;
+    use plimsoll_base::Random;
+    use std::cmp::Ordering;
 
     /// The product of the result and twice the root, with one unit more or less, is on both sides of 1.
+    fn check_inverse(a: &[u64]) {
+        let n = a.len() / 2 - 1;
+        let mut out = vec![0; n];
+        inverse_root_high(&mut out, &mut a.to_vec(), &Limits::none()).unwrap();
+        // out <= t + 1 means that 4 * a * (out - 1)^2 is at most 1. The other side is 4 * a * (out + 2)^2 > 1.
+        let compare_with_one = |x: &[u64]| {
+            let (mut power, mut product) = (vec![0; 2 * n + 2], vec![0; 4 * n + 4]);
+            square(&mut power, x, &Limits::none()).unwrap();
+            multiply(&mut product, &power, a, &Limits::none()).unwrap();
+            let mut quarter = vec![0; 4 * n + 4];
+            quarter[4 * n + 1] = 1 << 62;
+            compare_same(&product, &quarter)
+        };
+        let (mut below, mut above) = (out.clone(), out);
+        below.push(0);
+        above.push(0);
+        subtract_one(&mut below);
+        add_to(&mut above, &[2]);
+        assert!(compare_with_one(&below).is_le(), "{n} digits: too large");
+        assert!(compare_with_one(&above).is_gt(), "{n} digits: too small");
+    }
+
     #[test]
     fn inverse_roots_stay_within_their_bound() {
         let mut random = Random::new(3);
@@ -197,34 +220,35 @@ mod tests {
             let n = 1 + i % 20 + if i % 100 == 0 { 1_990 + i / 10 } else { 0 };
             let mut a = random.digits(2 * n + 2, i % 3);
             a[2 * n + 1] |= 1 << (62 + i / 3 % 2);
-            let mut out = vec![0; n];
-            inverse_root_high(&mut out, &mut a.clone(), &Limits::none()).unwrap();
-            // out <= t + 1 means that 4 * a * (out - 1)^2 is at most 1. The other side is 4 * a * (out + 2)^2 > 1.
-            let compare_with_one = |x: &[u64]| {
-                let (mut power, mut product) = (vec![0; 2 * n + 2], vec![0; 4 * n + 4]);
-                square(&mut power, x, &Limits::none()).unwrap();
-                multiply(&mut product, &power, &a, &Limits::none()).unwrap();
-                let mut quarter = vec![0; 4 * n + 4];
-                quarter[4 * n + 1] = 1 << 62;
-                compare_same(&product, &quarter)
-            };
-            let (mut below, mut above) = (out.clone(), out);
-            below.push(0);
-            above.push(0);
-            subtract_one(&mut below);
-            add_to(&mut above, &[2]);
-            assert!(compare_with_one(&below).is_le(), "{n} digits: too large");
-            assert!(compare_with_one(&above).is_gt(), "{n} digits: too small");
+            check_inverse(&a);
         }
     }
-    use crate::basic::compare;
+
+    /// The first half of the digits is a little larger than the result here, unless it is made smaller.
+    #[test]
+    fn inverse_roots_just_below_a_short_number() {
+        let mut random = Random::new(4);
+        for n in [300, 457, 1_000] {
+            let h = n / 2 + 2;
+            let (mut short, mut power) = (random.digits(h, 0), vec![0; 2 * h]);
+            short[h - 1] |= 1 << 63;
+            square(&mut power, &short, &Limits::none()).unwrap();
+            // The first number above 1 / 4w^2 for this short number w, with only as many digits as the next step uses.
+            let mut quarter = vec![0; 2 * h + n + 2];
+            quarter[2 * h + n + 1] = 1 << 62;
+            let (mut a, mut rest) = (vec![0; 2 * n + 3], vec![0; quarter.len() + 1]);
+            divide(&mut a[n..], &mut rest, &quarter, &power, &Limits::none()).unwrap();
+            add_one(&mut a[n..]);
+            check_inverse(&a[..2 * n + 2]);
+        }
+    }
 
     #[test]
     fn short_roots_stay_within_their_bound() {
         let mut random = Random::new(2);
         let mut errors = [0; 6];
         for i in 0..20_000 {
-            let n = 1 + i % 30 + if i % 100 == 0 { 230 } else { 0 };
+            let n = 1 + i % 30 + if i % 100 == 0 { [230, 500][i / 100 % 2] } else { 0 };
             let mut a = random.digits(2 * n, i % 3);
             if i % 4 == 0 {
                 let mut root = random.digits(n, i / 4 % 3);
@@ -242,10 +266,6 @@ mod tests {
         }
         assert!(errors[2] > 0 && errors[3] > 0, "{errors:?}");
     }
-    use crate::basic::subtract;
-    use plimsoll_base::Random;
-    use std::cmp::Ordering;
-
     /// Checks root^2 <= a < (root + 1)^2.
     fn check(a: &[u64]) {
         let n = a.len() / 2;

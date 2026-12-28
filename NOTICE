@@ -9,8 +9,10 @@ A file with code from another project keeps that project's copyright lines and s
 These are the files, and where their code comes from:
 
   crates/plimsoll-base/src/*.rs       Sorrel, crates/sorrel-base/src (LGPL-3.0-or-later)
-  crates/plimsoll-digits/src/**/*.rs  Sorrel, crates/sorrel-int/src and crates/sorrel-word/src
-                                      (LGPL-3.0-or-later)
+  crates/plimsoll-digits/src/{basic,divide,multiply}.rs
+                                      Sorrel, crates/sorrel-int/src/digits (LGPL-3.0-or-later)
+  crates/plimsoll-digits/src/divisor.rs
+                                      Sorrel, crates/sorrel-word/src/modulus.rs (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/root.rs  GMP, mpn/generic/sqrtrem.c (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/fixed.rs MPFR, src/invsqrt_limb.h and src/div.c (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/rows_x86.rs

@@ -9,7 +9,7 @@
 //!
 //! In the comments, B is 2^64.
 
-use crate::Modulus;
+use crate::DigitDivisor;
 use crate::basic::{add_to, bits, multiply_in_place, shift_left, trim, trim_list};
 use crate::divide::divide;
 use crate::multiply::{multiply, square};
@@ -162,7 +162,7 @@ impl Chunk {
         if out.is_empty() {
             return u128::from(x[1]) << 64 | u128::from(x[0]);
         }
-        let value = Modulus::new(self.value);
+        let value = DigitDivisor::new(self.value);
         for places in out.chunks_exact_mut(self.places) {
             // The product is less than the chunk times B^n, so its top digit is one chunk of places. What is left has
             // become more exact by nearly one digit, so the lowest one isn't needed any more.
@@ -174,10 +174,10 @@ impl Chunk {
     }
 
     /// The places of a number below the chunk.
-    fn write_chunk(&self, out: &mut [u8], chunk: u64, value: &Modulus) {
+    fn write_chunk(&self, out: &mut [u8], chunk: u64, value: &DigitDivisor) {
         // As a fraction of the chunk, but too large by at most 1 / B. After k places this has grown to base^k / B, which
         // is still less than one unit of the last place of all.
-        let mut fraction = value.div_rem_wide(chunk, 0).0 + 1;
+        let mut fraction = value.divide(chunk, 0).0 + 1;
         for place in out {
             let next;
             (fraction, next) = fraction.carrying_mul(self.base, 0);
@@ -359,11 +359,11 @@ mod tests {
 
     /// One place after the other.
     fn slow(x: &[u64], base: u8) -> Vec<u8> {
-        let modulus = Modulus::new(base.into());
+        let divisor = DigitDivisor::new(base.into());
         let (mut left, mut text) = (x.to_vec(), Vec::new());
         while !trim(&left).is_empty() {
             let mut next = vec![0; left.len()];
-            text.insert(0, divide_by_digit(&mut next, &left, &modulus) as u8);
+            text.insert(0, divide_by_digit(&mut next, &left, &divisor) as u8);
             left = next;
         }
         text

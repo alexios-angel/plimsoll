@@ -7,9 +7,9 @@
 mod basic;
 mod convolution;
 mod divide;
+mod divisor;
 mod fixed;
 mod high;
-mod modulus;
 mod multiply;
 mod radix;
 mod root;
@@ -43,7 +43,7 @@ pub(crate) use basic::add_rows;
 #[cfg(all(target_arch = "x86_64", target_feature = "adx", target_feature = "bmi2"))]
 pub(crate) use rows_x86::add_rows;
 
-pub(crate) use modulus::{Fixed, Modulus};
+pub(crate) use divisor::DigitDivisor;
 pub use multiply::{multiply, square};
 pub use radix::{Places, add_one_place, fraction_digits, fraction_places, from_radix, to_radix};
 pub use root::{inverse_root_high, root_high, square_root};

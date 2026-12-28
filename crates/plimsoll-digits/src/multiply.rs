@@ -1,14 +1,11 @@
-//! Products: digit by digit for short numbers, Karatsuba's and Toom and Cook's methods for longer ones, and the
-//! transform above that.
+//! Products: digit by digit for short numbers, Karatsuba's method for longer ones, and the transform above that.
 //!
 //! From Sorrel, crates/sorrel-int/src/digits/multiply.rs (Alexios Angel, 2026, LGPL-3.0-or-later).
 
 use crate::add_rows;
-use crate::basic::{
-    add, add_to, difference, multiply_digit, shift_left_in, shift_right, subtract_from,
-};
-use crate::convolution::multiply_digits;
-use crate::switch::{KARATSUBA, SQUARE_KARATSUBA, SQUARE_TOOM, SQUARE_TRANSFORM, TOOM, TRANSFORM};
+use crate::basic::{add, add_to, difference, multiply_digit, shift_left_in, subtract_from};
+use crate::convolution::{Factor, multiply_digits};
+use crate::switch::{KARATSUBA, SQUARE_KARATSUBA, SQUARE_TRANSFORM, TRANSFORM};
 use plimsoll_base::{Limits, Result};
 
 /// `a * b` into `out`, which has room for the digits of both.
@@ -26,22 +23,27 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
         low.fill(0);
         return multiply(out, &a[a_zeros..], &b[b_zeros..], limits);
     }
-    // Two of a kind are done as they are. A long number is cut into pieces as long as the short one,
-    // unless the transform can take it whole.
-    if b.len() >= TRANSFORM && a.len() <= 4 * b.len() {
-        return multiply_digits(out, a, b, limits);
+    // The time for the transform depends on both lengths together, so it pays earlier if one of them is long.
+    let is_long = b.len() >= TRANSFORM || (2 * b.len() >= TRANSFORM && a.len() >= 4 * b.len());
+    let mut size = b.len();
+    if is_long {
+        if a.len() <= 16 * b.len() {
+            return multiply_digits(out, a, b, limits);
+        }
+        size *= 8;
     }
+    // Two of a kind are done as they are. A long number is cut into pieces.
     if a.len() == b.len() {
         balanced(out, a, Some(b), &mut limits.zeros(scratch(a.len()))?);
         return Ok(());
     }
     out.fill(0);
-    let mut product = limits.zeros(2 * b.len())?;
-    for (i, piece) in a.chunks(b.len()).enumerate() {
+    let mut product = limits.zeros(size + b.len())?;
+    for (i, piece) in a.chunks(size).enumerate() {
         limits.check()?;
         let product = &mut product[..piece.len() + b.len()];
         multiply(product, piece, b, limits)?;
-        add_to(&mut out[i * b.len()..], product);
+        add_to(&mut out[i * size..], product);
     }
     Ok(())
 }
@@ -55,6 +57,23 @@ pub fn square(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     } else {
         multiply_digits(out, a, a, limits)?;
     }
+    Ok(())
+}
+
+/// Subtracts `a * b` from `x`, if what is left is known to be a number of at most `count` digits, and not negative.
+/// That takes less time than the whole product. `a` and `b` may not be longer than `count` either.
+pub(crate) fn subtract_product(
+    x: &mut [u64],
+    (a, b): (&[u64], &[u64]),
+    count: usize,
+    limits: &Limits,
+) -> Result<()> {
+    if a.len().min(b.len()) >= TRANSFORM {
+        return Factor::new(b, count, limits)?.subtract_product(x, a);
+    }
+    let mut product = limits.zeros(a.len() + b.len())?;
+    multiply(&mut product, a, b, limits)?;
+    subtract_from(x, &product);
     Ok(())
 }
 
@@ -140,18 +159,17 @@ fn double_and_add_squares(out: &mut [u64], a: &[u64]) {
 
 /// How many digits `balanced` needs to work.
 fn scratch(digits: usize) -> usize {
-    // Karatsuba's method takes 2 * digits + 3 on each level. Toom and Cook's takes twelve lists of a third and one
-    // more digit, which is at most 4 * digits + 20, and then a third is left. There are fewer than 32 levels.
-    6 * digits + 640
+    // With h for half of the digits, rounded up, `karatsuba` takes 2 * h and what one h needs, or 2 * h + 1 if that is
+    // more. So each level adds at most 4 to twice the digits, and there are fewer than 32 levels.
+    2 * digits + 128
 }
 
 /// The product of two numbers of the same length, or the square of the first one.
 fn balanced(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64]) {
-    match (a.len(), b) {
-        (0..KARATSUBA, Some(b)) => by_digits(out, a, b),
-        (0..SQUARE_KARATSUBA, None) => square_by_digits(out, a),
-        (0..TOOM, Some(_)) | (0..SQUARE_TOOM, None) => karatsuba(out, a, b, scratch),
-        _ => toom(out, a, b, scratch),
+    match b {
+        Some(b) if a.len() < KARATSUBA => by_digits(out, a, b),
+        None if a.len() < SQUARE_KARATSUBA => square_by_digits(out, a),
+        _ => karatsuba(out, a, b, scratch),
     }
 }
 
@@ -170,104 +188,6 @@ fn karatsuba(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64])
     balanced(&mut out[..2 * half], a0, b.map(|b| &b[..half]), scratch);
     balanced(&mut out[2 * half..], a1, b.map(|b| &b[half..]), scratch);
     add_middle(out, middle, is_negative, &mut scratch[..=2 * half]);
-}
-
-/// Toom, 1963, and Cook, 1966: cut both numbers into three parts, take them for polynomials, and find their product
-/// from its values at 0, 1, -1, 2 and infinity. That takes five products of a third of the length.
-///
-/// The steps are those of Bodrato, "Towards Optimal Toom-Cook Multiplication for Univariate and Multivariate
-/// Polynomials in Characteristic 2 and 0", WAIFI 2007.
-fn toom(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64]) {
-    let third = a.len().div_ceil(3);
-    let count = third + 1;
-    let (a_values, scratch) = scratch.split_at_mut(3 * count);
-    let (b_values, scratch) = scratch.split_at_mut(3 * count);
-    let (products, scratch) = scratch.split_at_mut(6 * count);
-    let is_negative = values(a_values, a, third) ^ b.is_some_and(|b| values(b_values, b, third));
-    // A square is never negative.
-    let is_negative = is_negative && b.is_some();
-    let values = a_values.chunks_exact(count).zip(b_values.chunks_exact(count));
-    for (product, (x, y)) in products.chunks_exact_mut(2 * count).zip(values) {
-        balanced(product, x, b.map(|_| y), scratch);
-    }
-    let (low, rest) = out.split_at_mut(2 * third);
-    let (middle, high) = rest.split_at_mut(2 * third);
-    balanced(low, &a[..third], b.map(|b| &b[..third]), scratch);
-    balanced(high, &a[2 * third..], b.map(|b| &b[2 * third..]), scratch);
-    middle.fill(0);
-    interpolate(products, is_negative, low, high);
-    for (i, part) in products.chunks_exact(2 * count).enumerate() {
-        // The product fits, so what is cut off here is zero.
-        let place = (i + 1) * third;
-        let used = part.len().min(out.len() - place);
-        add_to(&mut out[place..], &part[..used]);
-    }
-}
-
-/// The values of a0 + a1 * x + a2 * x^2 for x = 1, -1 and 2, each with one digit more than a0. Says whether the
-/// second one is negative.
-fn values(out: &mut [u64], a: &[u64], third: usize) -> bool {
-    let (one, rest) = out.split_at_mut(third + 1);
-    let (minus, two) = rest.split_at_mut(third + 1);
-    let (a0, rest) = a.split_at(third);
-    let (a1, a2) = rest.split_at(third);
-    // `two` holds a0 + a2 for a while.
-    two[third] = u64::from(add(&mut two[..third], a0, a2));
-    let is_negative = difference(minus, two, a1);
-    add(one, two, a1);
-    // a0 + 2 * a1 + 4 * a2 = 2 * (a0 + a1 + a2 + a2) - a0. It is below 7 * B^third, so there is room.
-    add(two, one, a2);
-    shift_left_in(two, 0, 1);
-    subtract_from(two, a0);
-    is_negative
-}
-
-/// Turns the values of c0 + c1 * x + ... + c4 * x^4 at 1, -1 and 2 into c1, c2 and c3. No step goes below zero.
-fn interpolate(products: &mut [u64], is_negative: bool, c0: &[u64], c4: &[u64]) {
-    let count = products.len() / 3;
-    let (one, rest) = products.split_at_mut(count);
-    let (minus, two) = rest.split_at_mut(count);
-    let combine = |x: &mut [u64], minus: &[u64]| {
-        if is_negative { add_to(x, minus) } else { subtract_from(x, minus) }
-    };
-    combine(two, minus);
-    divide_by_3(two); // c1 + c2 + 3 * c3 + 5 * c4
-    if is_negative {
-        add_to(minus, one);
-    } else {
-        reverse_subtract(minus, one);
-    }
-    shift_right(minus, 1); // c1 + c3
-    subtract_from(one, c0); // c1 + c2 + c3 + c4
-    subtract_from(two, one);
-    shift_right(two, 1); // c3 + 2 * c4
-    subtract_from(one, minus);
-    subtract_from(one, c4); // c2
-    subtract_from(two, c4);
-    subtract_from(two, c4); // c3
-    subtract_from(minus, two); // c1
-    // They came out as c2, c1, c3.
-    one.swap_with_slice(minus);
-}
-
-/// `x = from - x`, which is not negative.
-fn reverse_subtract(x: &mut [u64], from: &[u64]) {
-    let mut borrow = false;
-    for (x, &from) in x.iter_mut().zip(from) {
-        (*x, borrow) = from.borrowing_sub(*x, borrow);
-    }
-}
-
-/// Divides a multiple of 3 by 3, from the lowest digit on: q = x / 3 modulo 2^64, and the upper digit of 3 * q is
-/// what the next digit lacks.
-fn divide_by_3(x: &mut [u64]) {
-    const INVERSE: u64 = 0xaaaa_aaaa_aaaa_aaab;
-    let mut borrow = 0;
-    for x in x {
-        let (rest, is_below) = x.overflowing_sub(borrow);
-        *x = rest.wrapping_mul(INVERSE);
-        borrow = x.carrying_mul(3, 0).1 + u64::from(is_below);
-    }
 }
 
 /// Adds the sum of the two outer products, minus the one in the middle, half a length up.

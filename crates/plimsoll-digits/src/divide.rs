@@ -11,10 +11,11 @@ use crate::basic::{
     add_one, add_to, compare, compare_same, shift_left, shift_left_in, shift_right, subtract_from,
     subtract_one, trim,
 };
+use crate::convolution::Factor;
 use crate::fixed::divide_pair;
 use crate::multiply::multiply;
 use crate::switch::{DIVISION, NEWTON, SHORT_DIVISION};
-use crate::{Modulus, subtract_multiple};
+use crate::{DigitDivisor, subtract_multiple};
 use plimsoll_base::{Limits, Memory, Result};
 use std::cmp::Ordering;
 
@@ -26,13 +27,13 @@ use std::cmp::Ordering;
 /// assert_eq!(quotient, [2, 2]);
 /// ```
 pub fn divide_digit(quotient: &mut [u64], a: &[u64], divisor: u64) -> u64 {
-    divide_by_digit(quotient, a, &Modulus::new(divisor))
+    divide_by_digit(quotient, a, &DigitDivisor::new(divisor))
 }
 
-pub(crate) fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &Modulus) -> u64 {
+pub(crate) fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &DigitDivisor) -> u64 {
     let mut rest = 0;
     for (quotient, &a) in quotient.iter_mut().zip(a).rev() {
-        (*quotient, rest) = divisor.div_rem_wide(rest, a);
+        (*quotient, rest) = divisor.divide(rest, a);
     }
     rest
 }
@@ -160,7 +161,7 @@ pub fn divide(
 ) -> Result<()> {
     if let &[digit] = divisor {
         rest.fill(0);
-        rest[0] = divide_by_digit(quotient, a, &Modulus::new(digit));
+        rest[0] = divide_by_digit(quotient, a, &DigitDivisor::new(digit));
         return Ok(());
     }
     Divisor::new(divisor).divide(quotient, rest, a, limits)
@@ -203,10 +204,12 @@ fn divide_normal(
         return Ok(());
     }
     if half >= NEWTON && divisor.len() >= half + 3 {
-        let inverse = Inverse::new(divisor, quotient.len() - half + 1, limits)?;
+        let mut inverse = Inverse::new(divisor, quotient.len() - half + 1, limits)?;
+        let mut factor = Factor::new(divisor, divisor.len() + 1, limits)?;
         let (low, high) = quotient.split_at_mut(half);
-        inverse.divide(high, &mut rest[half..], divisor, limits)?;
-        return inverse.divide(low, &mut rest[..half + divisor.len()], divisor, limits);
+        inverse.divide(high, &mut rest[half..], (divisor, &mut factor))?;
+        let rest = &mut rest[..half + divisor.len()];
+        return inverse.divide(low, rest, (divisor, &mut factor));
     }
     let (low, high) = quotient.split_at_mut(half);
     divide_half(high, &mut rest[half..], (divisor, half), top, limits)?;
@@ -221,6 +224,8 @@ fn divide_normal(
 struct Inverse<'a> {
     /// k digits, too small by less than 3 + 2 / B units, and never too large.
     digits: Memory<'a, u64>,
+    factor: Factor<'a>,
+    limits: &'a Limits,
 }
 
 impl<'a> Inverse<'a> {
@@ -235,7 +240,8 @@ impl<'a> Inverse<'a> {
         quotient_high(&mut digits, &mut half, divisor, limits)?;
         // Now the true quotient is larger than the digits less 1, and by less than 3.
         subtract_from(&mut digits, &[1]);
-        Ok(Inverse { digits })
+        let factor = Factor::new(&digits, 2 * count, limits)?;
+        Ok(Inverse { digits, factor, limits })
     }
 
     /// The upper digits of the quotient of `rest`, whose upper digits are below the divisor. There must be fewer
@@ -244,33 +250,31 @@ impl<'a> Inverse<'a> {
     /// Let r be `rest` with its point before the first digit. The quotient r / d is 2 * r * (1 / 2d). Using k digits
     /// of r makes it smaller by less than 2 / B^k, and the inverse by less than 2 * 3.1 / B^k. The result has at
     /// least one digit less, so **it is at most the true quotient, and lacks less than 1 + 8.2 / B units.**
-    fn guess(&self, quotient: &mut [u64], rest: &[u64], limits: &Limits) -> Result<()> {
+    fn guess(&mut self, quotient: &mut [u64], rest: &[u64]) -> Result<()> {
         let count = self.digits.len();
         if is_half(rest) {
             // The quotient of a half is the inverse itself.
             quotient.copy_from_slice(&self.digits[count - quotient.len()..]);
             return Ok(());
         }
-        let mut product = limits.zeros(2 * count)?;
-        multiply(&mut product, &rest[rest.len() - count..], &self.digits, limits)?;
+        let mut product = self.limits.zeros(2 * count)?;
+        self.factor.multiply(&mut product, &rest[rest.len() - count..])?;
         shift_left_in(&mut product, 0, 1);
         quotient.copy_from_slice(&product[2 * count - quotient.len()..]);
         Ok(())
     }
 
-    /// The same, but exactly, with the remainder in the place of `rest`.
+    /// The same, but exactly, with the remainder in the place of `rest`. The factor is for results with one digit
+    /// more than the divisor.
     fn divide(
-        &self,
+        &mut self,
         quotient: &mut [u64],
         rest: &mut [u64],
-        divisor: &[u64],
-        limits: &Limits,
+        (divisor, factor): (&[u64], &mut Factor),
     ) -> Result<()> {
-        self.guess(quotient, rest, limits)?;
-        let mut product = limits.zeros(rest.len())?;
-        multiply(&mut product, quotient, divisor, limits)?;
-        subtract_from(rest, &product);
-        // The guess was too small by at most one.
+        self.guess(quotient, rest)?;
+        // The guess was too small by at most one, so less than two divisors are left.
+        factor.subtract_product(rest, quotient)?;
         let (left, top) = rest.split_at(divisor.len());
         if !trim(top).is_empty() || compare_same(left, divisor).is_ge() {
             subtract_from(rest, divisor);
@@ -400,10 +404,11 @@ fn quotient_part(
     let half = n / 2;
     let (low, high) = quotient.split_at_mut(half);
     if half >= NEWTON {
-        let inverse = Inverse::new(divisor, n - half + 1, limits)?;
-        inverse.divide(high, &mut rest[half..], divisor, limits)?;
+        let mut inverse = Inverse::new(divisor, n - half + 1, limits)?;
+        let mut factor = Factor::new(divisor, divisor.len() + 1, limits)?;
+        inverse.divide(high, &mut rest[half..], (divisor, &mut factor))?;
         // This one is at most the true quotient, and lacks less than 1 + 8 / B units.
-        return inverse.guess(low, &rest[..=n + half], limits);
+        return inverse.guess(low, &rest[..=n + half]);
     }
     divide_half(high, &mut rest[half..], (divisor, half), top, limits)?;
     let skip = n - half;
@@ -427,6 +432,7 @@ fn quotient_by_digits(quotient: &mut [u64], rest: &mut [u64], divisor: &[u64], t
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::basic::difference;
     use plimsoll_base::Random;
 
     /// Divides, and checks a = q * d + r with r < d.
@@ -481,10 +487,28 @@ mod tests {
         }
     }
 
+    /// Checks the bound of the short division, and says whether its result was not the exact one, rounded down.
+    /// It multiplies back, because `divide` shares some code with it.
+    fn check_high(a: &[u64], d: &[u64]) -> bool {
+        let n = d.len() - 1;
+        let mut quotient = vec![0; n + 1];
+        quotient_high(&mut quotient[..n], &mut a.to_vec(), d, &Limits::none()).unwrap();
+        let mut product = vec![0; 2 * n + 2];
+        multiply(&mut product, &quotient, d, &Limits::none()).unwrap();
+        let (a, mut rest) = ([a, &[0]].concat(), vec![0; 2 * n + 2]);
+        let is_too_large = difference(&mut rest, &a, &product);
+        let is_too_small = !is_too_large && compare(trim(&rest), d).is_ge();
+        if is_too_small {
+            subtract_from(&mut rest, d);
+        }
+        assert!(compare(trim(&rest), d).is_lt(), "{n} digits, too large: {is_too_large}");
+        is_too_large || is_too_small
+    }
+
     #[test]
     fn short_quotients_stay_within_their_bound() {
         let mut random = Random::new(4);
-        let mut largest = 0;
+        let mut inexact = 0;
         for i in 0..6_000 {
             let n = 1
                 + i % 30
@@ -494,9 +518,8 @@ mod tests {
             d[n] |= 1 << 63;
             // A multiple of the divisor, or nearly one, or anything smaller than its upper digits.
             let mut a = vec![0; 2 * n + 1];
-            let mut q = random.digits(n, i / 3 % 3);
             if i % 4 < 2 {
-                multiply(&mut a, &q, &d, &Limits::none()).unwrap();
+                multiply(&mut a, &random.digits(n, i / 3 % 3), &d, &Limits::none()).unwrap();
                 if i % 4 == 0 {
                     subtract_from(&mut a, &[1]);
                 }
@@ -508,22 +531,27 @@ mod tests {
                 a[n..].copy_from_slice(&d);
                 subtract_one(&mut a);
             }
-            quotient_high(&mut q, &mut a.clone(), &d, &Limits::none()).unwrap();
-            let (mut exact, mut rest) = (vec![0; n + 1], vec![0; 2 * n + 2]);
-            divide(&mut exact, &mut rest, trim_to(&a, n + 1), &d, &Limits::none()).unwrap();
-            // The exact quotient, rounded down, is from one less to one more.
-            let exact = exact.iter().rev().fold(0i128, |sum, &x| sum << 64 | i128::from(x));
-            let given = q.iter().rev().fold(0i128, |sum, &x| sum << 64 | i128::from(x));
-            let error = exact.wrapping_sub(given);
-            assert!((-1..=1).contains(&error), "{n} digits: {error}");
-            largest = largest.max(error.abs());
+            inexact += usize::from(check_high(&a, &d));
         }
-        assert_eq!(largest, 1);
+        assert!(inexact > 0);
     }
 
-    /// Without zeros at the top, but with at least `count` digits.
-    fn trim_to(a: &[u64], count: usize) -> &[u64] {
-        &a[..trim(a).len().max(count)]
+    /// A half divided by these numbers is a little less than one with only half of the digits. So a reciprocal that is
+    /// a little too large gives a quotient that is one too large.
+    #[test]
+    fn quotients_just_below_a_short_number() {
+        let mut random = Random::new(5);
+        for n in [9, 60, 300, 500, 801] {
+            let mut short = random.digits(n - n / 2, 0);
+            short[n - n / 2 - 1] |= 1 << 63;
+            let mut half = vec![0; 2 * n + 1];
+            half[2 * n] = 1 << 63;
+            let (mut d, mut rest) = (vec![0; n + 2], vec![0; 2 * n + 2 - n / 2]);
+            divide(&mut d, &mut rest, &half[n / 2..], &short, &Limits::none()).unwrap();
+            add_one(&mut d);
+            check_high(&half, &d[..=n]);
+            check(&half, &d[..=n]);
+        }
     }
 
     #[test]
@@ -532,8 +560,8 @@ mod tests {
         for d in [1, 2, 3, 10, 1 << 32, u64::MAX] {
             let a = random.digits(20, 0);
             let mut quotient = [0; 21];
-            let modulus = Modulus::new(d);
-            let rest = divide_by_digit(&mut quotient[..20], &a, &modulus);
+            let divisor = DigitDivisor::new(d);
+            let rest = divide_by_digit(&mut quotient[..20], &a, &divisor);
             assert_eq!(crate::basic::multiply_digit(&mut quotient[..20].to_vec(), &a, 1, 0), 0);
             let mut back = vec![0; 20];
             assert_eq!(crate::basic::multiply_digit(&mut back, &quotient[..20], d, rest), 0);
