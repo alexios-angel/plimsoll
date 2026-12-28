@@ -1,0 +1,318 @@
+//! The number itself.
+
+use crate::context::no_precision;
+use plimsoll_base::{Error, Result, Stop};
+
+/// A binary floating-point number of a fixed precision, or an infinity, or NaN.
+///
+/// A regular number is ±0.1... * 2^exponent, with as many bits after the point as its precision says. It
+/// doesn't know how it was rounded.
+///
+/// ```
+/// use plimsoll_number::Float;
+/// let x = Float::from(-6);
+/// assert!(x.is_negative() && x.exponent() == Some(3));
+/// assert_eq!(x.digits(), [0b11 << 62]);
+/// ```
+#[derive(Clone, Debug)]
+pub struct Float {
+    pub(crate) digits: Digits,
+    pub(crate) exponent: i64,
+    pub(crate) precision: u64,
+    pub(crate) kind: Kind,
+    pub(crate) is_negative: bool,
+}
+
+/// What a number is, before one looks at its digits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Kind {
+    /// Not a number: the result of 0/0 and the like.
+    Nan,
+    /// Plus or minus infinity.
+    Infinite,
+    /// Plus or minus zero.
+    Zero,
+    /// Everything else. Only these have digits and an exponent.
+    Regular,
+}
+
+/// Up to so many digits are kept in the number itself.
+pub(crate) const INLINE: usize = 4;
+
+/// 64-bit digits, the lowest first. The highest bit of a regular number is set, and the bits below its
+/// precision are 0.
+#[derive(Clone, Debug)]
+pub(crate) enum Digits {
+    Here(u8, [u64; INLINE]),
+    There(Vec<u64>),
+}
+
+/// How many digits so many bits need.
+#[inline(always)]
+pub(crate) fn digits_for(bits: u64) -> usize {
+    usize::try_from(bits.div_ceil(64)).unwrap_or(usize::MAX)
+}
+
+/// Makes room, or says that there is not enough memory.
+#[inline]
+pub(crate) fn reserve(list: &mut Vec<u64>, count: usize) -> Result<()> {
+    list.try_reserve_exact(count).map_err(|_| Error::Stopped(Stop::Memory))
+}
+
+impl Digits {
+    #[inline(always)]
+    pub(crate) fn get(&self) -> &[u64] {
+        match self {
+            Digits::Here(count, digits) => &digits[..usize::from(*count).min(INLINE)],
+            Digits::There(digits) => digits,
+        }
+    }
+
+    /// Room for so many digits, which keep any value that they had.
+    #[inline(always)]
+    fn prepare(&mut self, count: usize) -> Result<&mut [u64]> {
+        if count <= INLINE {
+            if !matches!(self, Digits::Here(..)) {
+                *self = Digits::Here(0, [0; INLINE]);
+            }
+        } else {
+            self.prepare_list(count)?;
+        }
+        match self {
+            Digits::Here(old, digits) => {
+                *old = count as u8;
+                Ok(&mut digits[..count.min(INLINE)])
+            }
+            Digits::There(digits) => Ok(digits),
+        }
+    }
+
+    fn prepare_list(&mut self, count: usize) -> Result<()> {
+        if !matches!(self, Digits::There(..)) {
+            *self = Digits::There(Vec::new());
+        }
+        if let Digits::There(digits) = self
+            && digits.len() != count
+        {
+            digits.clear();
+            reserve(digits, count)?;
+            digits.resize(count, 0);
+        }
+        Ok(())
+    }
+}
+
+/// A regular number as seen by the algorithms: ±0.digits * 2^exponent. The highest bit is set.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Part<'a> {
+    pub is_negative: bool,
+    pub exponent: i64,
+    pub digits: &'a [u64],
+}
+
+impl Default for Float {
+    /// Zero, with a precision of one bit.
+    #[inline]
+    fn default() -> Float {
+        Float::special(Kind::Zero, false, 1)
+    }
+}
+
+impl Float {
+    #[inline]
+    pub(crate) fn special(kind: Kind, is_negative: bool, precision: u64) -> Float {
+        Float { digits: Digits::Here(0, [0; INLINE]), exponent: 0, precision, kind, is_negative }
+    }
+
+    /// Not a number.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::nan().is_nan());
+    /// ```
+    #[must_use]
+    pub fn nan() -> Float {
+        Float::special(Kind::Nan, false, 1)
+    }
+
+    /// Plus or minus infinity.
+    ///
+    /// ```
+    /// use plimsoll_number::{Float, Round};
+    /// assert_eq!(Float::infinity(true).to_f64(Round::Nearest), f64::NEG_INFINITY);
+    /// ```
+    #[must_use]
+    pub fn infinity(is_negative: bool) -> Float {
+        Float::special(Kind::Infinite, is_negative, 1)
+    }
+
+    /// Plus or minus zero.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::zero(true).is_negative());
+    /// ```
+    #[must_use]
+    pub fn zero(is_negative: bool) -> Float {
+        Float::special(Kind::Zero, is_negative, 1)
+    }
+
+    /// Exactly the whole number with these digits, the lowest first, times 2^exponent.
+    ///
+    /// It fails if there is not enough memory.
+    ///
+    /// ```
+    /// use plimsoll_number::{Float, Round};
+    /// let x = Float::from_digits(true, &[3], -1).unwrap();
+    /// assert_eq!(x.to_f64(Round::Nearest), -1.5);
+    /// ```
+    pub fn from_digits(is_negative: bool, digits: &[u64], exponent: i64) -> Result<Float> {
+        let digits = plimsoll_digits::trim(digits);
+        let Some(&top) = digits.last() else { return Ok(Float::zero(is_negative)) };
+        let mut result = Float::default();
+        let shift = top.leading_zeros();
+        plimsoll_digits::shift_left(result.digits.prepare(digits.len())?, digits, shift);
+        let bits = 64 * digits.len() as u64;
+        result.precision = bits;
+        result.exponent = exponent.saturating_add_unsigned(bits - u64::from(shift));
+        result.kind = Kind::Regular;
+        result.is_negative = is_negative;
+        Ok(result)
+    }
+
+    /// What it is.
+    #[must_use]
+    #[inline(always)]
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// Whether it is not a number.
+    #[must_use]
+    pub fn is_nan(&self) -> bool {
+        self.kind == Kind::Nan
+    }
+
+    /// Whether it is plus or minus infinity.
+    #[must_use]
+    pub fn is_infinite(&self) -> bool {
+        self.kind == Kind::Infinite
+    }
+
+    /// Whether it is plus or minus zero.
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
+        self.kind == Kind::Zero
+    }
+
+    /// Whether it is neither NaN nor infinite.
+    #[must_use]
+    pub fn is_finite(&self) -> bool {
+        matches!(self.kind, Kind::Zero | Kind::Regular)
+    }
+
+    /// Whether it is neither NaN nor infinite nor zero.
+    #[must_use]
+    pub fn is_regular(&self) -> bool {
+        self.kind == Kind::Regular
+    }
+
+    /// Whether its sign is a minus. Zeros and NaN have signs, too.
+    #[must_use]
+    #[inline(always)]
+    pub fn is_negative(&self) -> bool {
+        self.is_negative
+    }
+
+    /// How many bits it has.
+    #[must_use]
+    #[inline(always)]
+    pub fn precision(&self) -> u64 {
+        self.precision
+    }
+
+    /// The exponent of a regular number: 1 for 1, and 0 for 1/2.
+    #[must_use]
+    pub fn exponent(&self) -> Option<i64> {
+        self.is_regular().then_some(self.exponent)
+    }
+
+    /// The digits of a regular number, the lowest first. The highest bit is set. The list is empty for all
+    /// others.
+    #[must_use]
+    pub fn digits(&self) -> &[u64] {
+        if self.is_regular() { self.digits.get() } else { &[] }
+    }
+
+    /// How many bits a number needs to hold this one exactly. It is 0 for all that is not regular.
+    ///
+    /// ```
+    /// assert_eq!(plimsoll_number::Float::from(40).min_precision(), 3);
+    /// ```
+    #[must_use]
+    pub fn min_precision(&self) -> u64 {
+        let digits = self.digits();
+        let zeros = digits.iter().position(|&digit| digit != 0).unwrap_or(0);
+        digits.get(zeros).map_or(0, |digit| {
+            64 * (digits.len() - zeros) as u64 - u64::from(digit.trailing_zeros())
+        })
+    }
+
+    /// The same number with the other sign, or NaN with the other sign.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::from(1).negated().is_negative());
+    /// ```
+    #[must_use]
+    pub fn negated(mut self) -> Float {
+        self.is_negative = !self.is_negative;
+        self
+    }
+
+    #[inline(always)]
+    pub(crate) fn part(&self) -> Part<'_> {
+        Part { is_negative: self.is_negative, exponent: self.exponent, digits: self.digits.get() }
+    }
+
+    /// Room for the digits of a regular number of this precision.
+    #[inline(always)]
+    pub(crate) fn prepare(&mut self, precision: u64) -> Result<&mut [u64]> {
+        if precision == 0 {
+            return Err(no_precision());
+        }
+        self.precision = precision;
+        self.digits.prepare(digits_for(precision))
+    }
+
+    /// Turns this into something without digits.
+    #[inline]
+    pub(crate) fn set_special(&mut self, kind: Kind, is_negative: bool, precision: u64) {
+        self.kind = kind;
+        self.is_negative = is_negative;
+        self.precision = precision;
+    }
+}
+
+macro_rules! from_whole {
+    ($($kind:ty)*) => { $(
+        impl From<$kind> for Float {
+            /// Exactly this number, with a precision of 64 bits.
+            #[inline]
+            fn from(x: $kind) -> Float {
+                #[allow(unused_comparisons)]
+                let is_negative = x < 0;
+                let size = i128::from(x).unsigned_abs() as u64;
+                if size == 0 {
+                    return Float::special(Kind::Zero, false, 64);
+                }
+                let shift = size.leading_zeros();
+                Float {
+                    digits: Digits::Here(1, [size << shift, 0, 0, 0]),
+                    exponent: i64::from(64 - shift),
+                    precision: 64,
+                    kind: Kind::Regular,
+                    is_negative,
+                }
+            }
+        }
+    )* };
+}
+from_whole!(u8 u16 u32 u64 i8 i16 i32 i64);

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 USES = {
     "plimsoll-base": "",
     "plimsoll-digits": "base",
+    "plimsoll-number": "base digits",
     "plimsoll-py": "base",
 }
 
