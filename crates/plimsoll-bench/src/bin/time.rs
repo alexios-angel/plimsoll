@@ -1,9 +1,7 @@
-//! Times one operation of Plimsoll: time NAME BITS SECONDS
-//!
-//! It prints the best time of one operation in seconds, the peak memory in KiB while it worked, and a hash
-//! of the results. It makes the same operands as `benchmarks/judges/time.c`, number for number.
+//! Times one operation of Plimsoll. It makes the same operands as `benchmarks/judges/time.c`, number for number.
 #![forbid(unsafe_code)]
 
+use clap::{arg, value_parser};
 use plimsoll_base::Random;
 use plimsoll_number::*;
 use std::cmp::Ordering;
@@ -321,11 +319,23 @@ fn peak_memory() -> u64 {
     line.and_then(|line| line.split_whitespace().next()?.parse().ok()).unwrap_or(0)
 }
 
+fn command_line() -> clap::Command {
+    clap::Command::new("time")
+        .about(
+            "Times one operation, and prints its best time in seconds, the peak memory in KiB while it worked, and \
+             a hash of the results. Stops with the number 3 if there is no such operation yet",
+        )
+        .arg(arg!(<NAME> "The name of the operation, as in benchmarks/questions.py"))
+        .arg(arg!(<BITS> "The precision of all numbers").value_parser(value_parser!(u64)))
+        .arg(arg!(<SECONDS> "How long to go on measuring").value_parser(value_parser!(f64)))
+}
+
 fn run() -> Result<Option<String>> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let usage = || Error::invalid("usage: time NAME BITS SECONDS");
-    let [name, bits, seconds] = &arguments[..] else { return Err(usage()) };
-    let (Ok(bits), Ok(seconds)) = (bits.parse(), seconds.parse()) else { return Err(usage()) };
+    let arguments = command_line().get_matches();
+    let missing = || Error::invalid("an argument is missing");
+    let name = arguments.get_one::<String>("NAME").ok_or_else(missing)?;
+    let bits = *arguments.get_one::<u64>("BITS").ok_or_else(missing)?;
+    let seconds = *arguments.get_one::<f64>("SECONDS").ok_or_else(missing)?;
     let Some((work, kind, shown)) = find(name) else { return Ok(None) };
     let mut data = prepare(name, bits, kind)?;
     // Where this doesn't work, the peak is that of the whole run.

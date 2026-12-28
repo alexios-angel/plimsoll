@@ -17,6 +17,8 @@
   gets a line. From code that is under the LGPL-3.0-only or the GPL, take ideas but no code.
 - MPFR is for tests and comparisons. Plimsoll never calls it.
 - The benchmarks are fixed. Add new ones, but never change or remove one.
+- Programs read their arguments with `clap` in Rust, without its `derive` feature, and with `argparse`
+  in Python.
 - Change the README when a command or its behaviour changes.
 
 ## Commits

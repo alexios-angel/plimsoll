@@ -11,6 +11,8 @@ license = "LGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+# Without `derive`, which needs crates that run programs while they are built.
+clap = { version = "4.6", default-features = false, features = ["error-context", "help", "std", "usage"] }
 plimsoll-base = { path = "crates/plimsoll-base" }
 plimsoll-digits = { path = "crates/plimsoll-digits" }
 plimsoll-number = { path = "crates/plimsoll-number" }

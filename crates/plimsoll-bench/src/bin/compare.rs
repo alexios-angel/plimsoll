@@ -1,10 +1,7 @@
-//! Asks Plimsoll and MPFR the same questions: compare COUNT SEED NAMES COMMAND...
-//!
-//! NAMES is a list of functions with commas, or `all`. The command starts the judge, which reads questions
-//! and writes answers. Without a command, only a hash of Plimsoll's own answers is printed. It has to be
-//! the same on every machine.
+//! Asks Plimsoll and MPFR the same questions.
 #![forbid(unsafe_code)]
 
+use clap::{ArgMatches, arg, value_parser};
 use plimsoll_base::Random;
 use plimsoll_bench::operations::{OPERATIONS, Shape};
 use plimsoll_bench::{Answer, Question, faults, hard, wire};
@@ -145,18 +142,32 @@ struct Count {
     wrong: usize,
 }
 
-fn run(arguments: &[String]) -> Result<bool, Failure> {
-    let [count, seed, names, command @ ..] = arguments else {
-        return Err("usage: compare COUNT SEED NAMES COMMAND...".into());
-    };
-    let (count, seed): (usize, u64) = (count.parse()?, seed.parse()?);
+fn command_line() -> clap::Command {
+    clap::Command::new("compare")
+        .about("Asks Plimsoll and MPFR the same questions, and prints how often they differ")
+        .arg(arg!(<COUNT> "How many questions").value_parser(value_parser!(usize)))
+        .arg(arg!(<SEED> "Where the random numbers start").value_parser(value_parser!(u64)))
+        .arg(arg!(<NAMES> "Functions of MPFR with commas between them, or `all`"))
+        .arg(
+            arg!([COMMAND]... "Starts the judge, which reads questions and writes answers. Without it, only a hash \
+                of Plimsoll's own answers is printed, which has to be the same on every machine")
+            .trailing_var_arg(true)
+            .allow_hyphen_values(true),
+        )
+}
+
+fn run(arguments: &ArgMatches) -> Result<bool, Failure> {
+    let count = *arguments.get_one::<usize>("COUNT").ok_or("COUNT is missing")?;
+    let seed = *arguments.get_one::<u64>("SEED").ok_or("SEED is missing")?;
+    let names = arguments.get_one::<String>("NAMES").ok_or("NAMES is missing")?;
+    let command: Vec<String> = arguments.get_many("COMMAND").unwrap_or_default().cloned().collect();
     let is_chosen = |name: &str| names == "all" || names.split(',').any(|chosen| chosen == name);
     let chosen: Vec<usize> =
         (0..OPERATIONS.len()).filter(|&i| is_chosen(OPERATIONS[i].name)).collect();
     if chosen.is_empty() {
         return Err("there is no such function".into());
     }
-    let mut judge = if command.is_empty() { None } else { Some(Judge::new(command)?) };
+    let mut judge = if command.is_empty() { None } else { Some(Judge::new(&command)?) };
     let mut random = Random::new(seed);
     let mut counts: Vec<Count> =
         OPERATIONS.iter().map(|_| Count { asked: 0, hard: 0, wrong: 0 }).collect();
@@ -181,7 +192,7 @@ fn run(arguments: &[String]) -> Result<bool, Failure> {
         let Some(judge) = &mut judge else { continue };
         let theirs = match judge.ask(&questions) {
             Ok(theirs) => theirs,
-            Err(error) => return Err(find_last(command, &questions, error)),
+            Err(error) => return Err(find_last(&command, &questions, error)),
         };
         for ((question, ours), theirs) in questions.into_iter().zip(ours).zip(theirs) {
             if ours == theirs {
@@ -244,8 +255,7 @@ fn report(counts: &[Count], hash: u64, has_judge: bool) -> bool {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match run(&arguments) {
+    match run(&command_line().get_matches()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
