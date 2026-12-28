@@ -3,6 +3,7 @@
 //! In the comments, B is 2^64, and a number has N digits.
 
 use crate::context::Context;
+use crate::convert::clamp;
 use crate::float::Float;
 use crate::root::{half_up, inverse_root_any, root_any};
 use crate::round::unused_bits;
@@ -23,7 +24,7 @@ pub(crate) fn divide<const N: usize>(
         return crate::divide::divide_any(out, a, b, c);
     };
     let is_negative = a.is_negative != b.is_negative;
-    divide_digits(out, x, y, a.exponent - b.exponent, is_negative, c)
+    divide_digits(out, x, y, clamp(a.exponent - b.exponent), is_negative, c)
 }
 
 /// The quotient of two whole numbers that are not zero. They may have fewer digits than the result.

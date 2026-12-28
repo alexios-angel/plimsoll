@@ -1,6 +1,7 @@
 //! Quotients.
 
 use crate::context::Context;
+use crate::convert::clamp;
 use crate::float::{Float, Kind, Part, digits_for, reserve};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
@@ -124,7 +125,7 @@ fn divide_upper(
     let digits = &mut digits[..size];
     copy_top(rest, a.digits);
     copy_top(divisor, b.digits);
-    let mut exponent = a.exponent - b.exponent;
+    let mut exponent = clamp(a.exponent - b.exponent);
     // Both numbers are from 1/2 to 1. The first one has to be the smaller one, and then the quotient is above 1/2.
     if rest[count..].iter().rev().cmp(divisor.iter().rev()).is_ge() {
         plimsoll_digits::shift_right(rest, 1);
@@ -178,7 +179,7 @@ pub(crate) fn divide_with_rest(
     let raw = Raw {
         is_negative: a.is_negative != b.is_negative,
         // Both are fractions, so the quotient has its point below the digit at the top.
-        exponent: a.exponent - b.exponent + 64,
+        exponent: clamp(a.exponent - b.exponent) + 64,
         digits: &quotient,
         is_more,
     };

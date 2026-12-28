@@ -51,7 +51,8 @@ impl Context {
         let shift = top.leading_zeros();
         out.kind = Kind::Regular;
         out.is_negative = raw.is_negative;
-        out.exponent = raw.exponent - 64 * zeros as i64 - i64::from(shift);
+        // A sum of products may have an exponent at the very end of a word, far outside of every range.
+        out.exponent = raw.exponent.saturating_sub(64 * zeros as i64 + i64::from(shift));
         let to = out.prepare(self.precision)?;
         let unused = to.len() - digits_for(kept);
         let (low, to) = to.split_at_mut(unused);

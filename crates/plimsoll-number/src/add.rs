@@ -188,7 +188,7 @@ impl Context {
         // the top take room from that digit, so there is a second one.
         let empty = digits.len();
         let digits = plimsoll_digits::trim(digits);
-        let exponent = exponent - 64 * (empty - digits.len()) as i64;
+        let exponent = exponent.saturating_sub(64 * (empty - digits.len()) as i64);
         let count = digits.len().max(digits_for(self.precision)) + 2;
         let mut work = self.work(count)?;
         work[count - digits.len()..].copy_from_slice(digits);
@@ -319,7 +319,7 @@ pub(crate) fn add_parts(
         Ok(c.zero(out, c.sign_of_zero(), Equal))
     } else {
         // The digit at the top has the exponent that is 64 higher.
-        let exponent = a.exponent + 64;
+        let exponent = a.exponent.saturating_add(64);
         let raw = Raw { is_negative, exponent, digits: &work, is_more: false };
         c.finish(out, raw)
     };
