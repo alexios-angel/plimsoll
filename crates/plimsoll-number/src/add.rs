@@ -296,7 +296,7 @@ pub(crate) fn add_parts(
     let mut work = c.work(lowest + 1)?;
     let is_sum = a.is_negative == b.is_negative;
     let is_below = if lowest == a.digits.len() {
-        combine_inside(&mut work, a.digits, b.digits, (skip, shift), is_sum)
+        combine(&mut work, a.digits, b.digits, (skip, shift), is_sum)
     } else {
         work[lowest - a.digits.len()..lowest].copy_from_slice(a.digits);
         let moved = c.moved(b.digits, shift)?;
@@ -311,8 +311,7 @@ pub(crate) fn add_parts(
     if is_below {
         // b was larger, so this is 2^64n minus the size. That happens only for equal exponents.
         is_negative = b.is_negative;
-        work.iter_mut().for_each(|digit| *digit = !*digit);
-        add_one(&mut work);
+        negate(&mut work);
     }
     let is_zero = work.iter().all(|&digit| digit == 0);
     let direction = if is_zero {
@@ -327,20 +326,32 @@ pub(crate) fn add_parts(
     direction
 }
 
-/// `out = a + b / 2^gap`, or minus, in one pass, for a b that doesn't reach below the lowest digit of a. `out` has one
-/// more digit than a. Says whether the result is below zero.
+/// Turns 2^64n - x into x.
+pub(crate) fn negate(digits: &mut [u64]) {
+    digits.iter_mut().for_each(|digit| *digit = !*digit);
+    add_one(digits);
+}
+
+/// `out = a + b / 2^gap`, or minus, in one pass. `out` has one more digit than a. Says whether the result is below zero.
+///
+/// If b reaches below the lowest digit of a, the result is too small by at most one unit of that digit.
 #[inline]
-fn combine_inside(
+pub(crate) fn combine(
     out: &mut [u64],
     a: &[u64],
-    b: &[u64],
+    mut b: &[u64],
     (skip, shift): (usize, u32),
     is_sum: bool,
 ) -> bool {
+    let room = a.len() - skip;
     // The lowest digit of b comes to this place, and the bits that the shift moves out of it to the one below.
-    let place = a.len() - skip - b.len();
+    let place = room.saturating_sub(b.len());
     let mut carry = false;
-    if shift == 0 {
+    if b.len() + usize::from(shift > 0) > room {
+        b = &b[b.len().saturating_sub(room)..];
+        // What falls off is less than one unit, and a difference would be too large without it.
+        carry = !is_sum;
+    } else if shift == 0 {
         out[..place].copy_from_slice(&a[..place]);
     } else {
         let below = b[0] << (64 - shift);

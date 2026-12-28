@@ -381,7 +381,7 @@ test = "plimsoll-number --lib --tests"
 [[break]]
 why = "a result is settled although its error reaches the middle"
 file = "crates/plimsoll-number/src/round.rs"
-old = "    let room = 2 * error + 1;"
+old = "    let room = (error << scale) + 1;"
 new = "    let room = error / 2;"
 test = "plimsoll-number --lib"
 
@@ -457,6 +457,20 @@ new = "    let direction = direction(!grows, x.is_negative);"
 test = "plimsoll-number --lib --tests"
 
 [[break]]
+why = "a sum doesn't know that the product in it was cut off"
+file = "crates/plimsoll-number/src/multiply.rs"
+old = "    if !is_sum && !is_product && subtract_from(&mut sum[1..], &[error + 1]) {"
+new = "    if false {"
+test = "plimsoll-number --lib"
+
+[[break]]
+why = "an error stays as small as it was although the digits moved up"
+file = "crates/plimsoll-number/src/round.rs"
+old = "    let scale = if skip + 2 == digits.len() { shift } else { 0 };"
+new = "    let scale = 0;"
+test = "plimsoll-number --lib"
+
+[[break]]
 why = "the upper half of a product is trusted more than it may be"
 file = "crates/plimsoll-number/src/multiply.rs"
 old = "if is_settled(&work, c.precision, count as u64) {"
@@ -466,8 +480,8 @@ test = "plimsoll-number --lib"
 [[break]]
 why = "a fused sum trusts the upper half of its product"
 file = "crates/plimsoll-number/src/multiply.rs"
-old = "    let is_same = above == below"
-new = "    let is_same = true || above == below"
+old = "        && is_settled(raw.digits, c.precision, count as u64 + 2)"
+new = "        && is_settled(raw.digits, c.precision, 0)"
 test = "plimsoll-number --lib"
 
 [[break]]

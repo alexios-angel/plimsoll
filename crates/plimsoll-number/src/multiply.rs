@@ -1,11 +1,13 @@
 //! Products, and sums with products that are rounded once.
 
-use crate::add::add_parts;
+use crate::add::{add_parts, combine, negate};
 use crate::context::Context;
+use crate::divide::copy_top;
 use crate::float::{Float, INLINE, Kind, Part};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::{Memory, Result};
+use plimsoll_digits::subtract_from;
 use std::cmp::Ordering::{self, Equal};
 
 /// `a * b`, and the direction in which it was rounded.
@@ -240,10 +242,6 @@ pub(crate) fn fused_any(
         return crate::add::add_any(out, &product, z, z_is_negative, c);
     }
     let (a, b, z) = (a.part(), b.part(), Part { is_negative: z_is_negative, ..z.part() });
-    let mut here = [0; HERE];
-    if let Some(digits) = here.get_mut(..a.digits.len() + b.digits.len()) {
-        return add_parts(out, exact_product(digits, a, b, c)?, z, c);
-    }
     if let Some(direction) = fused_upper(out, a, b, z, c)? {
         return Ok(direction);
     }
@@ -251,16 +249,7 @@ pub(crate) fn fused_any(
     add_parts(out, product.part(), z, c)
 }
 
-/// Products of up to this many digits are kept without asking for memory.
-const HERE: usize = 48;
-
-/// From this many digits on, the upper half of a product and two sums take less time than the whole product and one.
-const FUSED: usize = 100;
-
-/// `a * b + z`, if the upper half of the product is enough to round it.
-///
-/// The product lies between its upper half and that plus the largest possible error. If both give the same result in
-/// the same direction, with the same flags, then so does everything between them, because rounding keeps the order.
+/// `a * b + z`, if the upper half of the product is enough to round it. Exact results never are.
 fn fused_upper(
     out: &mut Float,
     a: Part<'_>,
@@ -269,29 +258,72 @@ fn fused_upper(
     c: &mut Context,
 ) -> Result<Option<Ordering>> {
     let count = a.digits.len();
-    if count < FUSED || b.digits.len() != count {
+    let length = count + 2;
+    let exponent = a.exponent + b.exponent;
+    if count <= INLINE
+        || count < c.digits()?
+        || b.digits.len() != count
+        || z.digits.len() > length
+        || exponent.abs_diff(z.exponent) >= 64 * count as u64
+    {
         return Ok(None);
     }
-    let mut product = Product::upper(a, b, c)?;
-    let flags = c.flags;
-    let below = add_parts(out, product.part(), z, c)?;
-    let flags_below = std::mem::replace(&mut c.flags, flags);
-    // The digits may have moved up by one bit.
-    if plimsoll_digits::add_to(&mut product.digits[1..], &[2 * count as u64]) {
-        return Ok(None);
+    let mut work = c.work(3 * length + 1)?;
+    let (digits, others) = work.split_at_mut(length);
+    let (longer_z, sum) = others.split_at_mut(length);
+    upper_digits(digits, a, b, c)?;
+    let is_negative = a.is_negative != b.is_negative;
+    let product = Part { is_negative, exponent, digits };
+    // The exact product is larger by less than n units of the second digit.
+    let raw = add_to_larger(sum, longer_z, product, z, count as u64);
+    let mut direction = None;
+    if let Some(raw) = raw
+        && is_settled(raw.digits, c.precision, count as u64 + 2)
+    {
+        direction = Some(c.finish(out, raw)?);
     }
-    let mut other = Float::default();
-    let above = add_parts(&mut other, product.part(), z, c)?;
-    let is_same = above == below
-        && above != Equal
-        && c.flags == flags_below
-        && (other.kind, other.is_negative, other.exponent)
-            == (out.kind, out.is_negative, out.exponent)
-        && other.digits() == out.digits();
-    if !is_same {
-        c.flags = flags;
+    c.give_back(work);
+    Ok(direction)
+}
+
+/// `product + z`, where the exact product is larger than this one by less than `error` units of its second digit. The
+/// result is smaller than the exact one, by less than `error + 2` units of its own second digit. Gives nothing if
+/// it isn't above zero.
+///
+/// `sum` needs one digit more than the product, and `longer_z` as many, which are 0.
+fn add_to_larger<'a>(
+    sum: &'a mut [u64],
+    longer_z: &mut [u64],
+    product: Part<'_>,
+    z: Part<'_>,
+    error: u64,
+) -> Option<Raw<'a>> {
+    let length = product.digits.len();
+    let gap = product.exponent.abs_diff(z.exponent);
+    let shift = ((gap / 64) as usize, (gap % 64) as u32);
+    let is_sum = product.is_negative == z.is_negative;
+    // The one with the larger exponent stays in its place. If that is z, the units of the product become smaller. What
+    // falls off below is less than one unit.
+    let mut is_product = product.exponent >= z.exponent;
+    let is_below = if is_product {
+        combine(sum, product.digits, z.digits, shift, is_sum)
+    } else {
+        copy_top(longer_z, z.digits);
+        combine(sum, longer_z, product.digits, shift, is_sum)
+    };
+    if is_below {
+        // The other one was larger. That can only be z, because its highest bit is 1.
+        negate(sum);
+        is_product = false;
     }
-    Ok(is_same.then_some(above))
+    let is_negative = if is_sum || is_product { product.is_negative } else { z.is_negative };
+    if !is_sum && !is_product && subtract_from(&mut sum[1..], &[error + 1]) {
+        // Too little was subtracted from z, so the sum was too large.
+        return None;
+    }
+    let digits = if sum[length] == 0 { &sum[..length] } else { &*sum };
+    let exponent = product.exponent.max(z.exponent) + 64 * (digits.len() - length) as i64;
+    Some(Raw { is_negative, exponent, digits, is_more: true })
 }
 
 /// Moves the digits of a product up if their highest bit is 0, and says by how many bits. Two numbers from 1/2 to 1
@@ -327,22 +359,8 @@ pub(crate) struct Product {
 impl Product {
     pub(crate) fn new(a: Part<'_>, b: Part<'_>, c: &Context) -> Result<Product> {
         let mut digits = c.limits.zeros(a.digits.len() + b.digits.len())?;
-        product_digits(&mut digits, a, b, c)?;
-        Ok(Product::normal(a, b, digits))
-    }
-
-    /// The upper half of a product of numbers with the same length n. It is too small by less than 2 * n units of its
-    /// second digit.
-    fn upper(a: Part<'_>, b: Part<'_>, c: &Context) -> Result<Product> {
-        let mut digits = c.limits.zeros(a.digits.len() + 2)?;
-        upper_digits(&mut digits, a, b, c)?;
-        Ok(Product::normal(a, b, digits))
-    }
-
-    /// Moves the digits up if their highest bit is 0.
-    fn normal(a: Part<'_>, b: Part<'_>, mut digits: Memory<u64>) -> Product {
-        let exponent = a.exponent + b.exponent - normalize(&mut digits);
-        Product { is_negative: a.is_negative != b.is_negative, exponent, digits }
+        let Part { is_negative, exponent, .. } = exact_product(&mut digits, a, b, c)?;
+        Ok(Product { is_negative, exponent, digits })
     }
 
     pub(crate) fn part(&self) -> Part<'_> {
@@ -494,14 +512,18 @@ pub(crate) mod tests {
         let mut random = Random::new(4);
         let mut settled = 0;
         for i in 0..2_000 {
-            let count = FUSED + i % 9;
+            let count = 5 + i % 40 + 60 * usize::from(i % 50 == 0);
             let (a, b) = (number(&mut random, count), number(&mut random, count));
             let mut c = Context::new(64 * count as u64 - random.below(130) as u64).unwrap();
             let mut z = number(&mut random, count);
             if i % 3 == 0 {
                 z = crate::mul(&a, &b, &mut c).unwrap().0.negated();
             }
-            z.exponent += [0, 0, 1, -64, 6_400, -6_400, 6_300][i % 7];
+            let far = 64 * count as i64;
+            z.exponent += [0, 0, 1, -1, -64, 65, far, -far, far - 100, 90 - far][i % 10];
+            if i % 3 == 1 {
+                z = just_beside(&mut random, &a, &b, &c);
+            }
             for rounding in [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away] {
                 c.rounding = rounding;
                 let (mut fast, mut slow) = (Float::default(), Float::default());
@@ -519,6 +541,34 @@ pub(crate) mod tests {
                 );
             }
         }
-        assert!((5_000..9_900).contains(&settled), "{settled}");
+        assert!((4_000..6_700).contains(&settled), "{settled}");
+    }
+
+    /// A number z for which a * b + z lies a hair beside a number with the precision of the context, or halfway
+    /// between two.
+    fn just_beside(random: &mut Random, a: &Float, b: &Float, c: &Context) -> Float {
+        let mut wide = Context::new(c.precision + 1).unwrap();
+        let mut near = random_number(random, a.digits().len(), &mut wide);
+        near.exponent = 3 - random.below(70) as i64;
+        let product = Product::new(a.part(), b.part(), c).unwrap();
+        let product = Part { is_negative: !product.is_negative, ..product.part() };
+        wide.precision = 64 * (a.digits().len() as u64 + 2);
+        wide.rounding = if random.word() & 1 == 1 { Round::Up } else { Round::Down };
+        let mut z = Float::default();
+        add_parts(&mut z, near.part(), product, &mut wide).unwrap();
+        z
+    }
+
+    fn random_number(random: &mut Random, count: usize, c: &mut Context) -> Float {
+        let digits = random.digits(count + 1, 0);
+        let raw = Raw {
+            is_negative: random.word() & 1 == 1,
+            exponent: 0,
+            digits: &digits,
+            is_more: false,
+        };
+        let mut out = Float::default();
+        c.finish(&mut out, raw).unwrap();
+        out
     }
 }
