@@ -170,11 +170,17 @@ const fn angles(shift: u32) -> [[(f64, f64); 3]; 256] {
     let mut out = [[(0.0, 0.0); 3]; 256];
     let mut j = 0;
     while j < 256 {
-        let angle = (j as u64).reverse_bits() >> 2 >> shift;
-        out[j] = [turn(angle), turn(2 * angle), turn(angle.wrapping_mul(3))];
+        out[j] = powers(j as u64, shift);
         j += 1;
     }
     out
+}
+
+/// One entry of these tables, with its square and its cube. Only products of over a hundred million bits need more
+/// entries than there are, so those are computed each time.
+const fn powers(j: u64, shift: u32) -> [(f64, f64); 3] {
+    let angle = j.reverse_bits() >> 2 >> shift;
+    [turn(angle), turn(2 * angle), turn(angle.wrapping_mul(3))]
 }
 
 /// The roots s for all steps after the first one, each with its square and cube.
@@ -194,9 +200,10 @@ impl Roots<'_> {
         let mut roots = limits.list(blocks)?;
         for q in (0..blocks.ilog2()).step_by(2) {
             let count = 1usize << q;
-            for far in &FAR[..count.div_ceil(256)] {
+            for j in 0..count.div_ceil(256) {
                 let mut start = STARTS[q as usize];
                 if q > 8 {
+                    let far = FAR.get(j).copied().unwrap_or_else(|| powers(j as u64, 8));
                     start = from_fn(|power| start[power].mul(Four::all(far[power])));
                 }
                 let near = &NEAR[..count.min(256)];
@@ -405,13 +412,14 @@ mod tests {
             assert!(error(turn(i << 54), i as f64 / 1024.0) < 9.0, "{i}");
         }
         assert_eq!(turn(1 << 62), (0.0, 1.0));
-        let blocks = 1 << 12;
+        let blocks = 1 << 20;
         let limits = Limits::none();
         let roots = Roots::new(blocks, &limits).unwrap();
         let first_of_level = |q: usize| ((1 << q) - 1) / 3;
-        assert_eq!(roots.0.len(), first_of_level(12));
-        for q in (0..12).step_by(2) {
-            for j in 0..1usize << q {
+        assert_eq!(roots.0.len(), first_of_level(20));
+        for q in (0..20).step_by(2) {
+            // All of a short level, and every 65th of the longest one.
+            for j in (0..1usize << q).step_by(1 + (1 << q >> 12)) {
                 let reversed =
                     if q == 0 { 0 } else { j.reverse_bits() >> (usize::BITS as usize - q) };
                 for (lane, &first) in FIRST.iter().enumerate() {

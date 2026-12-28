@@ -187,6 +187,13 @@ new = "angles(7)"
 test = "plimsoll-digits --lib"
 
 [[break]]
+why = "roots beyond the end of the table are those of another block"
+file = "crates/plimsoll-digits/src/transform.rs"
+old = "powers(j as u64, 8)"
+new = "powers(j as u64 - 1, 8)"
+test = "plimsoll-digits --lib"
+
+[[break]]
 why = "the last step of the transform is not undone"
 file = "crates/plimsoll-digits/src/transform.rs"
 old = "a.sub(*b).undo_mul(r)"

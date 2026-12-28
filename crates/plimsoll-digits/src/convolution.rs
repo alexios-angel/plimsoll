@@ -520,6 +520,23 @@ mod tests {
         assert!(worst < 1.0);
     }
 
+    /// The remainder modulo 2^61 - 1, where 2^64 counts as 8.
+    fn remainder(digits: &[u64]) -> u128 {
+        digits.iter().rev().fold(0, |rest, &digit| (8 * rest + u128::from(digit)) % ((1 << 61) - 1))
+    }
+
+    /// Longer than all tables. Multiplying digit by digit would take minutes here, so only remainders are compared.
+    #[test]
+    fn very_long_products() {
+        let mut random = Random::new(12);
+        let (a, b) = (random.digits(1_200_000, 0), random.digits(1_100_000, 0));
+        for (a, b) in [(&a, &a), (&a, &b)] {
+            let mut out = vec![0; a.len() + b.len()];
+            multiply_digits(&mut out, a, b, &Limits::none()).unwrap();
+            assert_eq!(remainder(&out), remainder(a) * remainder(b) % ((1 << 61) - 1));
+        }
+    }
+
     #[test]
     fn memory_and_time_are_limited() {
         let a = vec![1; 1 << 14];
