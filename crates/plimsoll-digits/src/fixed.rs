@@ -317,7 +317,7 @@ fn guess_root(high: u64, low: u64) -> (u128, i128) {
 
 /// The square root of two digits, and what is left. That is at most twice the root.
 #[inline(always)]
-fn root_of_pair(high: u64, low: u64) -> (u64, u128) {
+pub(crate) fn root_of_pair(high: u64, low: u64) -> (u64, u128) {
     let (root, mut rest) = guess_root(high, low);
     let mut root = root as i128;
     if rest < 0 {

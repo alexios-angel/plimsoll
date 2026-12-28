@@ -2,9 +2,10 @@
 
 use crate::add::add_parts;
 use crate::context::{Context, ExponentRange};
+use crate::divide::copy_top;
 use crate::float::{Float, Kind, Part, digits_for, reserve};
 use crate::multiply::Product;
-use crate::round::Raw;
+use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
@@ -53,6 +54,41 @@ pub(crate) fn root_any(out: &mut Float, a: &Float, c: &mut Context) -> Result<Or
 
 /// The square root of a positive number.
 fn root_of_part(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
+    if let Some(direction) = root_upper(out, a, c)? {
+        return Ok(direction);
+    }
+    exact_root(out, a, c)
+}
+
+/// The square root, if an approximation is enough to round it. Exact results never are.
+fn root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Option<Ordering>> {
+    // One digit more than the result has, and one below that is 0.
+    let count = digits_for(c.precision).saturating_add(1);
+    let mut work = c.work(count.saturating_mul(3).saturating_add(1))?;
+    let (digits, square) = work.split_at_mut(count + 1);
+    copy_even(square, a);
+    plimsoll_digits::root_high(&mut digits[1..], square, &c.limits)?;
+    let mut direction = None;
+    // The root is too small by less than 6 units. What was cut off from a adds much less than one.
+    if is_settled(digits, c.precision, 7) {
+        let exponent = half_up(a.exponent);
+        direction =
+            Some(c.finish(out, Raw { is_negative: false, exponent, digits, is_more: true })?);
+    }
+    c.give_back(work);
+    Ok(direction)
+}
+
+/// The highest digits of a number, moved down by one bit if its exponent is odd.
+fn copy_even(square: &mut [u64], a: Part<'_>) {
+    copy_top(square, a.digits);
+    if a.exponent & 1 == 1 {
+        plimsoll_digits::shift_right(square, 1);
+    }
+}
+
+/// The square root, from one that is rounded down and what is left over.
+fn exact_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
     let count = digits_for(c.precision).saturating_add(1);
     let mut square = Vec::new();
     // With an even exponent, the root of the exponent's part is a power of two.
@@ -143,6 +179,46 @@ pub(crate) fn inverse_root_any(out: &mut Float, a: &Float, c: &mut Context) -> R
         let exponent = (1 - a.exponent) / 2 + 1;
         return c.round_part(out, Part { is_negative: false, exponent, digits });
     }
+    if let Some(direction) = inverse_root_upper(out, a, c)? {
+        return Ok(direction);
+    }
+    exact_inverse_root(out, a, c)
+}
+
+/// `1 / sqrt(a)`, if an approximation is enough to round it.
+fn inverse_root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Option<Ordering>> {
+    // The root gets two digits more than the result, and the quotient one.
+    let size = digits_for(c.precision).saturating_add(2);
+    let mut work = c.work(size.saturating_mul(4))?;
+    let (digits, others) = work.split_at_mut(size);
+    let (root, square) = others.split_at_mut(size);
+    copy_even(square, a);
+    plimsoll_digits::root_high(root, square, &c.limits)?;
+    // The true root r * B^size has r from 1/2 to 1, so this is never too large.
+    if root[size - 1] >> 63 == 0 {
+        root.fill(0);
+        root[size - 1] = 1 << 63;
+    }
+    // Divide a half by it, which gives 1 / 2r.
+    let rest = &mut square[1..];
+    rest.fill(0);
+    rest[2 * size - 2] = 1 << 63;
+    plimsoll_digits::quotient_high(&mut digits[1..], rest, root, &c.limits)?;
+    // The root was too small by less than 7 units, which is 14 / B^size of its size, so the quotient is too large by
+    // less than 14 / B of a unit. With that, the true one is larger than the digits less 2, by less than 4 units.
+    plimsoll_digits::subtract_from(&mut digits[1..], &[2]);
+    let mut direction = None;
+    if is_settled(digits, c.precision, 4) {
+        let exponent = 1 - half_up(a.exponent);
+        direction =
+            Some(c.finish(out, Raw { is_negative: false, exponent, digits, is_more: true })?);
+    }
+    c.give_back(work);
+    Ok(direction)
+}
+
+/// `1 / sqrt(a)` from a quotient and a root that are rounded down, for an a that is no power of 4.
+fn exact_inverse_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
     // Let f be the fraction from 1/4 to 1 that is left when the exponent is even. With n digits for the
     // root, take the root of q = floor(2^(128n - 2) / f), which is below 2^128n. Rounding down twice is
     // the same as rounding down once, so the root is floor(2^(64n - 1) / sqrt(f)).
@@ -222,4 +298,53 @@ fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Resu
 
 fn part_at(part: Part<'_>, exponent: i64) -> Part<'_> {
     Part { exponent: part.exponent - exponent, ..part }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Round;
+    use crate::multiply::tests::number;
+    use plimsoll_base::Random;
+
+    type Exact = fn(&mut Float, Part<'_>, &mut Context) -> Result<Ordering>;
+    type Upper = fn(&mut Float, Part<'_>, &mut Context) -> Result<Option<Ordering>>;
+
+    /// Rounding an approximation gives what the exact way gives.
+    #[test]
+    fn approximations_round_like_exact_roots() {
+        let mut random = Random::new(6);
+        let ways: [(Upper, Exact); 2] =
+            [(root_upper, exact_root), (inverse_root_upper, exact_inverse_root)];
+        let mut settled = [0; 2];
+        for i in 0..10_000 {
+            let count = 5 + i % 30 + 90 * usize::from(i % 50 == 0);
+            let mut c = Context::new(64 * count as u64 - random.below(64) as u64).unwrap();
+            let mut a = number(&mut random, [count, 1, count + 3, 2 * count + 5][i % 4]);
+            if i % 3 == 0 {
+                // A rounded square, or the reciprocal of one, whose root is very close to a number.
+                a = crate::sqr(&a, &mut c).unwrap().0;
+                if i % 2 == 0 {
+                    a = crate::div(&Float::from(1), &a, &mut c).unwrap().0;
+                }
+            }
+            (a.is_negative, a.exponent) = (false, a.exponent + (i % 5) as i64);
+            for rounding in [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away] {
+                c.rounding = rounding;
+                for (settled, (upper, exact)) in settled.iter_mut().zip(ways) {
+                    let (mut fast, mut slow) = (Float::default(), Float::default());
+                    let Some(direction) = upper(&mut fast, a.part(), &mut c).unwrap() else {
+                        continue;
+                    };
+                    *settled += 1;
+                    let expected = exact(&mut slow, a.part(), &mut c).unwrap();
+                    assert_eq!(
+                        (direction, fast.digits(), fast.exponent),
+                        (expected, slow.digits(), slow.exponent)
+                    );
+                }
+            }
+        }
+        assert!(settled.iter().all(|n| (25_000..50_000).contains(n)), "{settled:?}");
+    }
 }

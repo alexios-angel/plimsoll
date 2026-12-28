@@ -25,6 +25,12 @@ pub fn compare(a: &[u64], b: &[u64]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev()))
 }
 
+/// Compares two numbers of the same length.
+#[inline]
+pub(crate) fn compare_same(a: &[u64], b: &[u64]) -> Ordering {
+    a.iter().rev().cmp(b.iter().rev())
+}
+
 /// How many bits a number without zeros at the top has.
 #[inline]
 pub fn bits(x: &[u64]) -> usize {

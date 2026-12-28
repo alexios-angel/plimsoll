@@ -162,6 +162,28 @@ pub fn divide(
     Divisor::new(divisor).divide(quotient, rest, a, limits)
 }
 
+/// Divides `rest`, whose highest digits are below the divisor, by a divisor with its highest bit set. The quotient has
+/// as many digits as `rest` has more than the divisor, and the remainder takes the place of `rest`.
+pub(crate) fn divide_normalized(
+    quotient: &mut [u64],
+    rest: &mut [u64],
+    divisor: &[u64],
+    limits: &Limits,
+) -> Result<()> {
+    let size = divisor.len();
+    if let &[divisor] = divisor {
+        let mut left = rest[quotient.len()];
+        for (quotient, rest) in quotient.iter_mut().zip(&*rest).rev() {
+            (*quotient, left) = divide_pair(left, *rest, divisor);
+        }
+        rest.fill(0);
+        rest[0] = left;
+        return Ok(());
+    }
+    let top = TopTwo::new(divisor[size - 1], divisor[size - 2]);
+    divide_normal(quotient, rest, divisor, top, limits)
+}
+
 /// Divides `rest` by a divisor with its highest bit set. The quotient must fit into `quotient`, whose
 /// length and that of the divisor make up the length of `rest`.
 fn divide_normal(

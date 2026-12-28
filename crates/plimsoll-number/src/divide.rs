@@ -116,7 +116,7 @@ fn divide_upper(
 }
 
 /// The highest digits of a number, with zeros below them if it is short.
-fn copy_top(out: &mut [u64], digits: &[u64]) {
+pub(crate) fn copy_top(out: &mut [u64], digits: &[u64]) {
     let used = digits.len().min(out.len());
     let (zeros, top) = out.split_at_mut(out.len() - used);
     zeros.fill(0);

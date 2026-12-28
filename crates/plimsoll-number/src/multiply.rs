@@ -367,8 +367,8 @@ pub(crate) mod tests {
             1 => vec![u64::MAX; count],
             _ => vec![0; count],
         };
-        digits[count - 1] |= 1 << 63;
         digits[0] ^= random.word() >> random.below(64);
+        digits[count - 1] |= 1 << 63;
         let mut x = Float::default();
         x.prepare(64 * count as u64).unwrap().copy_from_slice(&digits);
         (x.kind, x.exponent, x.is_negative) = (Kind::Regular, 0, random.word() & 1 == 1);

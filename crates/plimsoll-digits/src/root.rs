@@ -8,8 +8,9 @@
 //! and Marco Bodrato.
 
 use crate::add_multiple;
-use crate::basic::{add_one, add_to, subtract_from, subtract_one, trim};
-use crate::divide::divide;
+use crate::basic::{add_one, add_to, compare_same, shift_right, subtract_from, subtract_one, trim};
+use crate::divide::{divide_normalized, quotient_high};
+use crate::fixed::root_of_pair;
 use crate::multiply::square;
 use plimsoll_base::{Limits, Result};
 
@@ -33,9 +34,8 @@ pub fn square_root(root: &mut [u64], a: &[u64], limits: &Limits) -> Result<bool>
 fn root_and_rest(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<bool> {
     let n = root.len();
     if n == 1 {
-        let number = u128::from(a[1]) << 64 | u128::from(a[0]);
-        root[0] = number.isqrt() as u64;
-        let left = number - u128::from(root[0]) * u128::from(root[0]);
+        let left;
+        (root[0], left) = root_of_pair(a[1], a[0]);
         a[0] = left as u64;
         return Ok(left >> 64 != 0);
     }
@@ -49,25 +49,24 @@ fn root_and_rest(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<boo
         subtract_from(&mut a[2 * low..low + n], upper);
     }
     // The lower part is what is left, with the next digits of a, divided by twice the upper part.
-    let mut quotient = vec![0; low + 1];
-    let mut rest = vec![0; n + 1];
-    divide(&mut quotient, &mut rest, &a[low..low + n], upper, limits)?;
-    a[low..n].copy_from_slice(&rest[..n - low]);
-    let mut high = quotient[low] + u64::from(is_over);
+    let mut high = u64::from(is_over);
+    if compare_same(&a[2 * low..low + n], upper).is_ge() {
+        // This happens only if they are equal, or were before the subtraction.
+        subtract_from(&mut a[2 * low..low + n], upper);
+        high += 1;
+    }
+    divide_normalized(lower, &mut a[low..low + n], upper, limits)?;
     let mut balance = 0i64;
-    if quotient[0] & 1 == 1 {
+    if lower[0] & 1 == 1 {
         balance = i64::from(add_to(&mut a[low..n], upper));
     }
-    let mut above = high;
-    for (lower, &digit) in lower.iter_mut().zip(&quotient).rev() {
-        *lower = digit >> 1 | above << 63;
-        above = digit;
-    }
+    shift_right(lower, 1);
+    lower[low - 1] |= high << 63;
     high >>= 1;
     // Now subtract the square of the lower part. If it is B^low itself, `high` is 1 and the rest is 0.
-    let mut product = vec![0; 2 * low];
-    square(&mut product, lower, limits)?;
-    let mut borrow = high + u64::from(subtract_from(&mut a[..2 * low], &product));
+    let (a, used) = a.split_at_mut(n);
+    square(&mut used[..2 * low], lower, limits)?;
+    let mut borrow = high + u64::from(subtract_from(&mut a[..2 * low], &used[..2 * low]));
     if !is_even {
         borrow = u64::from(subtract_from(&mut a[2 * low..n], &[borrow]));
     }
@@ -84,10 +83,67 @@ fn root_and_rest(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<boo
     Ok(balance != 0)
 }
 
+/// The square root of `a`, as `root.len()` digits, for an `a` like that of [`square_root`]. It takes less time, but
+/// is only nearly right: **the true root is larger, by less than 6.** The digits of `a` are used up.
+///
+/// The upper part s of the root, which has more than half of its digits, is exact, and leaves r. With l digits to go,
+/// a is s^2 * B^2l + N, where N is r with the next digits of a. The root is s * B^l + x, so x * (2 * s * B^l + x) = N.
+/// The quotient y = N / (2 * s * B^l) is larger than x by x^2 / (2 * s * B^l), which is at most 1, because s has at
+/// least as many digits as x, and its highest bit is set. [`quotient_high`] finds a q with q - 1 < y < q + 2, where
+/// using only l + 1 digits of s and l digits less of N adds less than 4 / B. So q - 2.1 < x < q + 2, and q - 3 is
+/// too small by less than 5.
+///
+/// ```
+/// use plimsoll_base::Limits;
+/// let mut root = [0; 3];
+/// plimsoll_digits::root_high(&mut root, &mut [0, 0, 0, 0, 0, 1 << 62], &Limits::none()).unwrap();
+/// assert_eq!(root, [u64::MAX - 2, u64::MAX, (1 << 63) - 1]);
+/// ```
+pub fn root_high(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<()> {
+    let n = root.len();
+    let low = (n - 1) / 2;
+    let (lower, upper) = root.split_at_mut(low);
+    let is_over = root_and_rest(upper, &mut a[2 * low..], limits)?;
+    if low > 0 {
+        // Half of N, with the digits that the divisor's length asks for.
+        let rest = &mut a[n - low - 1..n + low];
+        shift_right(rest, 1);
+        rest[2 * low] |= u64::from(is_over) << 63;
+        quotient_high(lower, rest, &upper[n - 2 * low - 1..], limits)?;
+    }
+    subtract_from(root, &[3]);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::basic::{compare, subtract};
+    use crate::basic::compare;
+
+    #[test]
+    fn short_roots_stay_within_their_bound() {
+        let mut random = Random::new(2);
+        let mut errors = [0; 6];
+        for i in 0..20_000 {
+            let n = 1 + i % 30 + if i % 100 == 0 { 230 } else { 0 };
+            let mut a = random.digits(2 * n, i % 3);
+            if i % 4 == 0 {
+                let mut root = random.digits(n, i / 4 % 3);
+                root[n - 1] |= 1 << 63;
+                square(&mut a, &root, &Limits::none()).unwrap();
+            }
+            a[2 * n - 1] |= 1 << (62 + i / 3 % 2);
+            let (mut root, mut exact) = (vec![0; n], vec![0; n]);
+            root_high(&mut root, &mut a.clone(), &Limits::none()).unwrap();
+            square_root(&mut exact, &a, &Limits::none()).unwrap();
+            // The exact root was rounded down, so its difference can be 5 at most.
+            assert!(!subtract_from(&mut exact, &root), "{n} digits: too large");
+            assert!(trim(&exact[1..]).is_empty() && exact[0] < 6, "{n} digits: {exact:?}");
+            errors[exact[0] as usize] += 1;
+        }
+        assert!(errors[2] > 0 && errors[3] > 0, "{errors:?}");
+    }
+    use crate::basic::subtract;
     use plimsoll_base::Random;
     use std::cmp::Ordering;
 
