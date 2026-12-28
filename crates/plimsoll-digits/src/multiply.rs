@@ -41,11 +41,11 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
         return multiply_digits(out, a, b, limits);
     }
     if a.len() == b.len() {
-        balanced(out, a, Some(b), &mut vec![0; scratch(a.len())]);
+        balanced(out, a, Some(b), &mut limits.zeros(scratch(a.len()))?);
         return Ok(());
     }
     out.fill(0);
-    let mut product = vec![0; 2 * b.len()];
+    let mut product = limits.zeros(2 * b.len())?;
     for (i, piece) in a.chunks(b.len()).enumerate() {
         limits.check()?;
         let product = &mut product[..piece.len() + b.len()];
@@ -60,7 +60,7 @@ pub fn square(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     if a.len() < SQUARE_KARATSUBA {
         square_by_digits(out, a);
     } else if a.len() < SQUARE_TRANSFORM {
-        balanced(out, a, None, &mut vec![0; scratch(a.len())]);
+        balanced(out, a, None, &mut limits.zeros(scratch(a.len()))?);
     } else {
         multiply_digits(out, a, a, limits)?;
     }

@@ -34,7 +34,7 @@ pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> 
     }
     if n >= TRANSFORM {
         // The transform saves nothing when only half of its result is wanted.
-        let mut full = vec![0; 2 * n];
+        let mut full = limits.zeros(2 * n)?;
         multiply(&mut full, a, b, limits)?;
         out.copy_from_slice(&full[n - 2..]);
         return Ok(());
@@ -43,7 +43,7 @@ pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> 
     // `small` digits is part of. 2 * small < n, so nothing that counts is made of two lower digits.
     let small = 3 * n / 10;
     let large = n - small;
-    let mut part = vec![0; 2 * large];
+    let mut part = limits.zeros(2 * large)?;
     multiply(&mut part, &a[small..], &b[small..], limits)?;
     // It starts at column 2 * small. The digits below column n - 2 are cut off, which costs less than one unit.
     out.copy_from_slice(&part[n - 2 - 2 * small..]);
@@ -76,14 +76,14 @@ pub fn square_high(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
         return Ok(());
     }
     if n >= SQUARE_TRANSFORM {
-        let mut full = vec![0; 2 * n];
+        let mut full = limits.zeros(2 * n)?;
         square(&mut full, a, limits)?;
         out.copy_from_slice(&full[n - 2..]);
         return Ok(());
     }
     let small = 3 * n / 10;
     let large = n - small;
-    let mut part = vec![0; 2 * large];
+    let mut part = limits.zeros(2 * large)?;
     square(&mut part, &a[small..], limits)?;
     out.copy_from_slice(&part[n - 2 - 2 * small..]);
     let part = &mut part[..small + 2];

@@ -135,7 +135,7 @@ pub fn inverse_root_high(out: &mut [u64], a: &mut [u64], limits: &Limits) -> Res
     if n >= NEWTON {
         return newton_step(out, a, limits);
     }
-    let mut root = vec![0; n + 1];
+    let mut root = limits.zeros(n + 1)?;
     root_high(&mut root, a, limits)?;
     // The true root is at least 1/2, so this is never too large.
     if root[n] >> 63 == 0 {
@@ -160,13 +160,13 @@ pub fn inverse_root_high(out: &mut [u64], a: &mut [u64], limits: &Limits) -> Res
 fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     let n = out.len();
     let h = n / 2 + 2;
-    let mut w = vec![0; h];
+    let mut w = limits.zeros(h)?;
     inverse_root_high(&mut w, &mut a[a.len() - 2 * h - 2..].to_vec(), limits)?;
     // Now it is never too large, and too small by less than 3 units, which is 6 / B^h of its size.
     subtract_one(&mut w);
-    let mut power = vec![0; 2 * h];
+    let mut power = limits.zeros(2 * h)?;
     square(&mut power, &w, limits)?;
-    let mut product = vec![0; 2 * h + n + 2];
+    let mut product = limits.zeros(2 * h + n + 2)?;
     multiply(&mut product, &power, &a[a.len() - n - 2..], limits)?;
     // This is (1 - e) / 4. Only the digits of e / 4 with a weight of at least B^-(n + 2) count, and those before
     // the first h - 1 are 0. Adding all bits turned over is one unit less than subtracting, which is cut off, too.
@@ -176,7 +176,7 @@ fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     error.iter_mut().for_each(|digit| *digit = !*digit);
     let error = &error[..n + 3 - h];
     // The change is w * e / 2, which is twice the product of w and e / 4.
-    let mut change = vec![0; n + 3];
+    let mut change = limits.zeros(n + 3)?;
     multiply(&mut change, error, &w, limits)?;
     shift_left_in(&mut change, 0, 1);
     out[..n - h].fill(0);

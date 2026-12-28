@@ -13,7 +13,7 @@ use crate::Modulus;
 use crate::basic::{add_to, bits, multiply_in_place, shift_left, trim, trim_list};
 use crate::divide::divide;
 use crate::multiply::{TRANSFORM, multiply, square};
-use plimsoll_base::{Error, Limits, Result};
+use plimsoll_base::{Error, Limits, Memory, Result};
 
 /// So many chunks are written or read one after the other.
 const SHORT_WRITE: usize = 100;
@@ -69,17 +69,17 @@ pub struct Places {
 
 impl Power {
     /// The digits after the point of x / B^n * power, for the n digits of x. Those before it are not computed.
-    fn fraction_of_product(&self, x: &[u64], limits: &Limits) -> Result<Vec<u64>> {
+    fn fraction_of_product<'a>(&self, x: &[u64], limits: &'a Limits) -> Result<Memory<'a, u64>> {
         // The zeros move the point down.
         let point = x.len() - self.zeros;
         let (x, digits) = (&x[..point], &self.digits[..]);
         if digits.len() >= TRANSFORM {
-            let mut product = vec![0; point + digits.len()];
+            let mut product = limits.zeros(point + digits.len())?;
             multiply(&mut product, x, digits, limits)?;
             product.truncate(point);
             return Ok(product);
         }
-        let (mut product, mut part) = (vec![0; point], vec![0; 2 * digits.len()]);
+        let (mut product, mut part) = (limits.zeros(point)?, limits.zeros(2 * digits.len())?);
         for (i, piece) in x.chunks(digits.len()).enumerate() {
             let sum = &mut product[i * digits.len()..];
             let digits = &digits[..digits.len().min(sum.len())];
@@ -317,11 +317,11 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     below[all.digits.len()] = shift_left(&mut below, &all.digits, 1);
     trim_list(&mut below);
     // One digit more than the product of the two has, for a carry that is always 0.
-    let mut above = vec![0; size + below.len() + 1];
+    let mut above = limits.zeros(size + below.len() + 1)?;
     let top = &mut above[size - all.zeros..][..=x.len()];
     top[x.len()] = shift_left(top, x, 1);
     top[0] |= 1;
-    let (mut quotient, mut rest) = (vec![0; size + 2], vec![0; above.len() + 1]);
+    let (mut quotient, mut rest) = (limits.zeros(size + 2)?, limits.zeros(above.len() + 1)?);
     divide(&mut quotient, &mut rest, &above, &below, limits)?;
     let count = all.chunks * chunk.places;
     let found = fraction_places(&mut quotient[..size], 1, base, count, limits)?;

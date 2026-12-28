@@ -14,7 +14,7 @@ use crate::basic::{
 use crate::fixed::divide_pair;
 use crate::multiply::multiply;
 use crate::{Modulus, subtract_multiple};
-use plimsoll_base::{Limits, Result};
+use plimsoll_base::{Limits, Memory, Result};
 use std::cmp::Ordering;
 
 /// Quotients and divisors with fewer digits are done digit by digit.
@@ -224,17 +224,17 @@ fn divide_normal(
 ///
 /// To find it, a half is divided by d, which takes an inverse of half as many digits. This is Newton's method; see
 /// section 3.4 of Brent and Zimmermann, "Modern Computer Arithmetic", 2010.
-struct Inverse {
+struct Inverse<'a> {
     /// k digits, too small by less than 3 + 2 / B units, and never too large.
-    digits: Vec<u64>,
+    digits: Memory<'a, u64>,
 }
 
-impl Inverse {
+impl<'a> Inverse<'a> {
     /// `count` digits, for a divisor that has at least one digit more.
-    fn new(divisor: &[u64], count: usize, limits: &Limits) -> Result<Inverse> {
-        let mut half = vec![0; 2 * count + 1];
+    fn new(divisor: &[u64], count: usize, limits: &'a Limits) -> Result<Inverse<'a>> {
+        let mut half = limits.zeros(2 * count + 1)?;
         half[2 * count] = 1 << 63;
-        let mut digits = vec![0; count];
+        let mut digits = limits.zeros(count)?;
         // Cutting off the lower digits of the divisor makes the quotient too large by at most 2 / B units. If the
         // divisor is a half, the quotient is 1, and `quotient_high` gives the largest number below.
         let divisor = &divisor[divisor.len() - count - 1..];
@@ -257,7 +257,7 @@ impl Inverse {
             quotient.copy_from_slice(&self.digits[count - quotient.len()..]);
             return Ok(());
         }
-        let mut product = vec![0; 2 * count];
+        let mut product = limits.zeros(2 * count)?;
         multiply(&mut product, &rest[rest.len() - count..], &self.digits, limits)?;
         shift_left_in(&mut product, 0, 1);
         quotient.copy_from_slice(&product[2 * count - quotient.len()..]);
@@ -273,7 +273,7 @@ impl Inverse {
         limits: &Limits,
     ) -> Result<()> {
         self.guess(quotient, rest, limits)?;
-        let mut product = vec![0; rest.len()];
+        let mut product = limits.zeros(rest.len())?;
         multiply(&mut product, quotient, divisor, limits)?;
         subtract_from(rest, &product);
         // The guess was too small by at most one.
@@ -309,7 +309,7 @@ fn divide_half(
         subtract_from(&mut upper[quotient.len()..], high);
         add_to(upper, high);
     }
-    let mut product = vec![0; quotient.len() + split];
+    let mut product = limits.zeros(quotient.len() + split)?;
     multiply(&mut product, quotient, low, limits)?;
     let mut is_negative = subtract_from(rest, &product);
     while is_negative {
