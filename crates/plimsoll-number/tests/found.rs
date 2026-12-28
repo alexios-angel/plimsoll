@@ -1,6 +1,7 @@
 //! Questions that were once answered wrongly. Each was found by a comparison with MPFR.
 
 use plimsoll_number::*;
+use std::cmp::Ordering;
 use std::slice::from_ref;
 
 fn power(is_negative: bool, exponent: i64) -> Float {
@@ -76,4 +77,17 @@ fn a_long_number_that_was_reused_for_zero() {
     assert_eq!(add(&x, &third, &mut c).unwrap().0, third);
     div_to(&mut x, &third, &Float::zero(false), &mut c).unwrap();
     assert!(x.is_infinite() && add(&x, &third, &mut c).unwrap().0.is_infinite());
+}
+
+/// All ones, rounded up to a power of two that the exponent range doesn't have. MPFR leaves this undefined.
+#[test]
+fn a_subnormal_number_can_overflow() {
+    let x = Float::from_digits(false, &[u64::MAX; 4], 50 - 256).unwrap();
+    let mut c = Context::new(256).unwrap();
+    c.exponents = ExponentRange::new(-50, 50).unwrap();
+    let (y, direction) = subnormalize(&x, Ordering::Equal, &mut c).unwrap();
+    assert!(y.is_infinite() && direction.is_gt() && c.flags.overflow && c.flags.underflow);
+    c.rounding = Round::Down;
+    let (y, direction) = subnormalize(&x, Ordering::Equal, &mut c).unwrap();
+    assert_eq!((y.exponent(), y.min_precision(), direction), (Some(50), 101, Ordering::Less));
 }

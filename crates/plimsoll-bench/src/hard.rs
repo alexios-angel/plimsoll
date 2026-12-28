@@ -432,7 +432,12 @@ fn narrow(random: &mut Random, question: &mut Question) {
     }
     question.range = done(ExponentRange::new(low, high));
     if name == "subnormalize" {
-        question.range =
-            done(ExponentRange::new((low - random.below(20) as i64).max(widest.min()), high));
+        let low = (low - random.below(20) as i64).max(widest.min());
+        question.range = done(ExponentRange::new(low, high));
+        // "If the result cannot be represented in the current exponent range of MPFR (due to a too small emax), the
+        // behavior is undefined", says its manual. Plimsoll lets the number overflow. So MPFR gets room for the result.
+        if question.answer().floats[0].0.is_infinite() && question.floats[0].is_regular() {
+            question.range = done(ExponentRange::new(low, (high + 1).min(widest.max())));
+        }
     }
 }

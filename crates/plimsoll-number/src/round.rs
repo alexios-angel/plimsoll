@@ -317,7 +317,8 @@ fn round_digits(
 /// Rounds a result once more as if the smallest exponents of the context were those of subnormal numbers,
 /// which have fewer bits. `direction` is how the result was rounded so far. The new direction follows.
 ///
-/// With the precision and the exponent range of an IEEE format, this gives the results of that format.
+/// With the precision and the exponent range of an IEEE format, this gives the results of that format. If rounding
+/// leads beyond the largest exponent, the number overflows as usual, which MPFR leaves undefined.
 ///
 /// ```
 /// use plimsoll_number::{Context, ExponentRange, Float, Round, div, subnormalize};
