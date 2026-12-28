@@ -283,7 +283,8 @@ nohup.out
 __MACOSX/
 .AppleDouble
 .LSOverride
-Icon[]
+Icon[
+]
 
 # Resource forks
 ._*
@@ -304,7 +305,8 @@ Icon[]
 .file
 .disk_label*
 lost+found
-.HFS+ Private Directory Data[]
+.HFS+ Private Directory Data[
+]
 
 # Directories potentially created on remote AFP share
 .AppleDB
@@ -458,7 +460,8 @@ flamegraph*.svg
 *.rej
 *.log
 
-# Plans and measurements stay out. These two are read by people and by tests.
+# Plans and measurements stay out. What is named here is for readers.
 /docs/*.md
 !/docs/functions.md
+!/docs/how-it-works.md
 !/docs/status.md
