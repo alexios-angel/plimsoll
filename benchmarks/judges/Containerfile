@@ -1,0 +1,36 @@
+# The programs that Plimsoll is compared with. They run only in this image, and Plimsoll never calls
+# them. The script `build` makes it.
+#
+# Each one is built twice: `best` for the processor that builds the image, and `small` for any
+# x86-64 processor, which is how a cheap or old machine is imitated.
+FROM docker.io/library/gcc:15 AS build
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends m4 > /dev/null
+WORKDIR /src
+COPY *.tar.* ./
+RUN for file in *.tar.*; do tar xf "$file" && rm "$file"; done
+COPY libraries.sh ./
+# GMP's configure script doesn't know every new processor, so its name is given here. The code for
+# Alder Lake is the fastest that GMP has for Intel's processors since 2021.
+ARG PROCESSOR=alderlake
+RUN sh -ex libraries.sh best $PROCESSOR-pc-linux-gnu -march=native
+RUN sh -ex libraries.sh small x86_64-pc-linux-gnu -march=x86-64
+COPY judge.h time.c ./
+RUN for setting in "best -march=native" "small -march=x86-64"; do \
+    set -- $setting && mkdir -p /judges/$1/bin && \
+    gcc -O2 $2 -o /judges/$1/bin/time time.c -I/libraries/$1/include \
+    /libraries/$1/lib/libmpfr.a /libraries/$1/lib/libgmp.a || exit 1; done
+
+# gmpy2 is what Python programs use to call MPFR. Its wheel brings a GMP of its own, so it is built
+# here with the same two libraries.
+FROM docker.io/library/python:3.14-slim AS python
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev > /dev/null
+COPY --from=build /libraries /libraries
+RUN for setting in "best -march=native" "small -march=x86-64"; do \
+    set -- $setting && CFLAGS="-O2 $2 -I/libraries/$1/include" LDFLAGS="-L/libraries/$1/lib" \
+    pip install --quiet --root-user-action=ignore --no-binary=gmpy2 --no-cache-dir --no-deps \
+    --target=/judges/$1/python gmpy2==2.3.2 || exit 1; done
+
+FROM docker.io/library/python:3.14-slim
+RUN pip install --quiet --root-user-action=ignore numpy==2.5.5
+COPY --from=build /judges /judges
+COPY --from=python /judges /judges

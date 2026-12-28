@@ -1,0 +1,15 @@
+#!/bin/sh -e
+# Fetches the sources of the judges, checks them, and builds the image. It needs podman, and about
+# ten minutes the first time.
+cd "$(dirname "$0")"
+here=$PWD
+sources=../../target/judges
+mkdir -p $sources
+for name in gmp/gmp-6.3.0.tar.xz mpfr/mpfr-4.2.2.tar.xz mpc/mpc-1.3.1.tar.gz; do
+    file=$sources/$(basename $name)
+    [ -f "$file" ] || curl -sSf -o "$file" "https://ftp.gnu.org/gnu/$name"
+done
+cd $sources
+sha256sum --check --quiet "$here/sources.sha256"
+cp "$here"/Containerfile "$here"/*.sh "$here"/*.c "$here"/*.h .
+podman build --memory=3g --memory-swap=3g --quiet --tag plimsoll-judges "$@" .
