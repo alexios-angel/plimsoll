@@ -218,7 +218,7 @@ pub(crate) fn multiply_in_place(x: &mut [u64], digit: u64) -> u64 {
 /// assert_eq!(plimsoll_digits::add_multiple(&mut sum, &[2, 3], 10), 0);
 /// assert_eq!(sum, [21, 31]);
 /// ```
-#[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
+#[allow(dead_code, unreachable_pub, reason = "some processors have a faster one")]
 #[inline]
 pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
     let mut carry = 0;
@@ -235,7 +235,7 @@ pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
 /// assert_eq!(plimsoll_digits::subtract_multiple(&mut rest, &[2, 3], 10), 0);
 /// assert_eq!(rest, [1, 1]);
 /// ```
-#[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
+#[allow(dead_code, unreachable_pub, reason = "some processors have a faster one")]
 #[inline]
 pub fn subtract_multiple(rest: &mut [u64], a: &[u64], digit: u64) -> u64 {
     let mut carry = 0;
