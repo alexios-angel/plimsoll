@@ -439,6 +439,188 @@ if yours has the instructions, for a newer one. It takes a few minutes.
 | know which crate may use which | [`test_crates.py`](tests/test_crates.py) |
 | follow the house rules | [`AGENTS.md`](AGENTS.md). They are written for AI assistants, and are just as good for people |
 
+Here are the three changes that people make most often. Each one is complete, and
+[a test](tests/test_howtos.py) follows these steps in a copy of the repository.
+
+<details>
+<summary>🧮 <b>Add a function</b></summary>
+
+Say you want the average of two numbers. With a sum and then a half, the sum is rounded, and it could
+become infinite on the way. But `fmma` computes `a * b + c * d` and rounds only once, and a half is
+exact. So the whole function fits into one line.
+
+New file `crates/plimsoll-number/src/average.rs`:
+
+````rust,ignore
+//! The number in the middle between two others.
+
+use crate::{Context, Float, Result, fmma};
+use std::cmp::Ordering;
+
+/// `(a + b) / 2`, and the direction in which it was rounded.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, average};
+/// let mut c = Context::new(53).unwrap();
+/// assert_eq!(average(&Float::from(1), &Float::from(4), &mut c).unwrap().0, Float::from(2.5));
+/// ```
+pub fn average(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+    let half = Float::from(0.5);
+    // Only the exact sum of both products is rounded, and it can't leave the exponent range on the way.
+    fmma(a, &half, b, &half, c)
+}
+````
+
+In `crates/plimsoll-number/src/lib.rs`, below `mod approximation;`:
+
+```rust,ignore
+mod average;
+```
+
+In `crates/plimsoll-number/src/lib.rs`, below `pub use add::{add, add_exact, add_to, exact_sub, sub, sub_exact, sub_to};`:
+
+```rust,ignore
+pub use average::average;
+```
+
+Then run its example with `cargo test -p plimsoll-number --doc average`. If MPFR has the function too, add a
+line to [`operations.rs`](crates/plimsoll-bench/src/operations.rs) and one to
+[`answer.c`](benchmarks/judges/answer.c), and `./compare` asks MPFR about it.
+
+</details>
+
+<details>
+<summary>🐍 <b>Offer it to Python</b></summary>
+
+The functions for Python are in a table. A new line there makes a method of `Context` that takes ints,
+floats, fractions and arrays, and has all the options.
+
+In `crates/plimsoll-py/src/functions.rs`, below `functions! {`:
+
+```rust,ignore
+    /// (x + y) / 2, rounded once.
+    average(x, y) = number::average;
+```
+
+Editors and type checkers read another file.
+
+In `python/plimsoll/_native.pyi`, below `    def dim(self, x: _Input, y: _Input, /, **options: Unpack[Options]) -> _Array: ...`:
+
+```python-stub
+    @overload
+    def average(self, x: _Number, y: _Number, /, **options: Unpack[Options]) -> _mpf: ...
+    @overload
+    def average(self, x: _Input, y: _Input, /, **options: Unpack[Options]) -> _Array: ...
+```
+
+Then add a test.
+
+New file `tests/test_average.py`:
+
+```python-test
+import numpy
+from plimsoll import Context
+
+
+def test_the_average_is_rounded_once():
+    c = Context(prec=53)
+    assert c.average(1, 4) == 2.5
+    a, b = numpy.array([1, 1e308]), numpy.array([2, 1e308])
+    assert c.average(a, b).tolist() == [1.5, 1e308]
+```
+
+`uv run pytest tests/test_average.py` builds everything again and runs it.
+
+</details>
+
+<details>
+<summary>🏎️ <b>Add a faster loop for one kind of processor</b></summary>
+
+Plimsoll is built twice for x86-64: once for every processor, and once for those with AVX2, ADX and
+more. `cfg!(target_feature = "...")` tells a function in which build it is, so it can take another way
+there. Both ways are ordinary safe Rust, and a test compares them.
+
+Say you want to count the bits of a long number that are 1. Newer processors have an instruction for
+that. The others have to add the bits up in groups, and it is faster to do that for several digits at once.
+
+New file `crates/plimsoll-digits/src/ones.rs`:
+
+````rust,ignore
+//! How many bits are 1.
+
+/// Counts the bits that are 1.
+///
+/// ```
+/// assert_eq!(plimsoll_digits::ones(&[0b1011, u64::MAX]), 67);
+/// ```
+#[must_use]
+pub fn ones(digits: &[u64]) -> u64 {
+    if cfg!(target_feature = "popcnt") { one_by_one(digits) } else { in_groups(digits) }
+}
+
+/// One instruction for each digit, where the processor has it.
+fn one_by_one(digits: &[u64]) -> u64 {
+    digits.iter().map(|digit| u64::from(digit.count_ones())).sum()
+}
+
+/// Every byte first counts its own bits, at most 8. So 31 digits can be added up before a byte is full.
+fn in_groups(digits: &[u64]) -> u64 {
+    const PAIRS: u64 = 0x5555_5555_5555_5555;
+    const FOURS: u64 = 0x3333_3333_3333_3333;
+    const BYTES: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    let mut sum = 0;
+    for group in digits.chunks(31) {
+        let mut bytes = 0;
+        for &digit in group {
+            let pairs = (digit & PAIRS) + ((digit >> 1) & PAIRS);
+            let fours = (pairs & FOURS) + ((pairs >> 2) & FOURS);
+            bytes += (fours + (fours >> 4)) & BYTES;
+        }
+        sum += bytes.to_le_bytes().iter().map(|&byte| u64::from(byte)).sum::<u64>();
+    }
+    sum
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn both_ways_agree() {
+        let mut random = plimsoll_base::Random::new(1);
+        for count in 0..200 {
+            let digits = random.digits(count, count % 4);
+            assert_eq!(super::one_by_one(&digits), super::in_groups(&digits));
+        }
+        assert_eq!(super::in_groups(&[u64::MAX; 100]), 6400);
+    }
+}
+````
+
+In `crates/plimsoll-digits/src/lib.rs`, below `mod multiply;`:
+
+```rust,ignore
+mod ones;
+```
+
+In `crates/plimsoll-digits/src/lib.rs`, below `pub use multiply::{multiply, square};`:
+
+```rust,ignore
+pub use ones::ones;
+```
+
+Test it in both builds:
+
+```sh
+cargo test -p plimsoll-digits ones::
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo test -p plimsoll-digits ones:: --target-dir target/fast
+```
+
+Keep the second way only if `./bench` shows that it is faster. Machine code is the last resort: it needs
+`unsafe`, a benchmark that is slower than MPFR without it, and a line in the list in
+[`test_crates.py`](tests/test_crates.py). [`rows_x86.rs`](crates/plimsoll-digits/src/rows_x86.rs) shows
+how that looks.
+
+</details>
+
 **Comparing with MPFR.** `./compare` asks a million questions, unless told otherwise. A difference is
 made small and printed.
 
