@@ -10,6 +10,7 @@ import argparse
 import filecmp
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -46,6 +47,12 @@ def copy_to(tree: Path) -> None:
             shutil.copyfile(source, copy)
 
 
+def stop(run: subprocess.Popen[bytes]) -> None:
+    """Ends a program that still runs, and all that it has started. A test is a child of cargo."""
+    if run.returncode is None:
+        os.killpg(run.pid, signal.SIGKILL)
+
+
 def succeeds(place: dict[str, str], *more: str) -> bool:
     """Runs the tests of a place in the copy. What they build stays there too, so that nobody uses
     it by accident."""
@@ -54,13 +61,16 @@ def succeeds(place: dict[str, str], *more: str) -> bool:
     command = ["cargo", "test", "--quiet", "-p", *place["test"].split(), *more]
     if place["test"].startswith("pytest"):
         command = ["uv", "run", "--locked", "--quiet", *place["test"].split(), "--exitfirst"]
-    try:
-        done = subprocess.run(
-            command, cwd=TREE, env=env, capture_output=True, timeout=60 * MINUTES, check=False
-        )
-    except subprocess.TimeoutExpired:
-        return False
-    return done.returncode == 0
+    quiet = subprocess.DEVNULL
+    with subprocess.Popen(
+        command, cwd=TREE, env=env, stdout=quiet, stderr=quiet, start_new_session=True
+    ) as run:
+        try:
+            return run.wait(60 * MINUTES) == 0
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            stop(run)
 
 
 def try_break(place: dict[str, str]) -> str:
