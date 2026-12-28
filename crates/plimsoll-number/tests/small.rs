@@ -292,3 +292,67 @@ fn all_triples_of_three_bits() {
     }
     println!("{count} results from triples");
 }
+
+#[test]
+fn all_remainders() {
+    let mut count = 0u64;
+    let list: Vec<(i128, Float)> = numbers(5).map(|x| (x, float(x))).collect();
+    for ((x, a), (y, b)) in list.iter().flat_map(|a| list.iter().map(move |b| (a, b))) {
+        // Twice the quotient, rounded down, tells on which side of the middle it is.
+        let (down, twice) = (x.abs() / y.abs(), 2 * x.abs() / y.abs());
+        let is_tie = 2 * x.abs() % y.abs() == 0 && twice % 2 == 1;
+        let near = if is_tie { down + down % 2 } else { (twice + 1) / 2 };
+        let sign = x.signum() * y.signum();
+        for (name, f, quotient) in [
+            ("fmod", fmod_quotient as fn(&_, &_, &mut _) -> _, sign * down),
+            ("remainder", remainder_quotient, sign * near),
+        ] {
+            let above = x - quotient * y;
+            for mut c in contexts() {
+                let (rest, given, direction): (Float, i64, _) = f(a, b, &mut c).unwrap();
+                assert_eq!(i128::from(given), quotient, "{name} of {x} and {y}");
+                count += 1;
+                if above == 0 {
+                    let is_right = rest.is_zero() && rest.is_negative() == (*x < 0);
+                    assert!(is_right && direction == Equal, "{name} of {x} and {y}: {rest:?}");
+                } else {
+                    check(name, (rest, direction), Exact { above, below: 32, is_root: false }, &c);
+                }
+            }
+        }
+    }
+    println!("{count} remainders");
+}
+
+#[test]
+fn all_neighbours() {
+    let mut count = 0u64;
+    for bits in 1..=6 {
+        let mut c = Context::new(bits).unwrap();
+        c.exponents = ExponentRange::new(-1, 2).unwrap();
+        let mut make = |is_negative, size, exponent: i64| {
+            from_integer(is_negative, &[size], exponent - bits as i64, &mut c).unwrap().0
+        };
+        // Every number that there is, from the smallest to the largest.
+        let mut all = vec![Float::zero(false)];
+        for exponent in -1..=2 {
+            all.extend((1 << (bits - 1)..1 << bits).map(|size| make(false, size, exponent)));
+        }
+        // The number beside it has the precision that it has itself.
+        all.push(round(&Float::infinity(false), &mut c).unwrap().0);
+        let below: Vec<Float> = all[1..].iter().rev().map(|x| x.clone().negated()).collect();
+        all.splice(0..0, below);
+        for pair in all.windows(2) {
+            let (low, high) = (&pair[0], &pair[1]);
+            let up = next_above(low, &mut c).unwrap();
+            assert!(&up == high && up.is_negative() == low.is_negative(), "above {low:?}: {up:?}");
+            let down = next_below(high, &mut c).unwrap();
+            let is_right =
+                &down == low && (down.is_negative() == high.is_negative() || high.is_zero());
+            assert!(is_right, "below {high:?}: {down:?}");
+            assert_eq!(c.flags, Flags::default());
+            count += 2;
+        }
+    }
+    println!("{count} neighbours");
+}
