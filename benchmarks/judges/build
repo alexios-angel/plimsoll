@@ -11,5 +11,5 @@ for name in gmp/gmp-6.3.0.tar.xz mpfr/mpfr-4.2.2.tar.xz mpc/mpc-1.3.1.tar.gz; do
 done
 cd $sources
 sha256sum --check --quiet "$here/sources.sha256"
-cp "$here"/Containerfile "$here"/*.sh "$here"/*.c "$here"/*.h .
+cp "$here"/Containerfile "$here"/*.sh "$here"/*.c "$here"/*.h "$here"/answer.inc "$here"/answer.def .
 podman build --memory=3g --memory-swap=3g --quiet --tag plimsoll-judges "$@" .

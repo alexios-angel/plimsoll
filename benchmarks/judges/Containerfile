@@ -14,11 +14,11 @@ COPY libraries.sh ./
 ARG PROCESSOR=alderlake
 RUN sh -ex libraries.sh best $PROCESSOR-pc-linux-gnu -march=native
 RUN sh -ex libraries.sh small x86_64-pc-linux-gnu -march=x86-64
-COPY judge.h time.c ./
+COPY judge.h time.c answer.c answer.inc answer.def ./
 RUN for setting in "best -march=native" "small -march=x86-64"; do \
     set -- $setting && mkdir -p /judges/$1/bin && \
-    gcc -O2 $2 -o /judges/$1/bin/time time.c -I/libraries/$1/include \
-    /libraries/$1/lib/libmpfr.a /libraries/$1/lib/libgmp.a || exit 1; done
+    for name in time answer; do gcc -O2 $2 -o /judges/$1/bin/$name $name.c -I/libraries/$1/include \
+    /libraries/$1/lib/libmpfr.a /libraries/$1/lib/libgmp.a || exit 1; done; done
 
 # gmpy2 is what Python programs use to call MPFR. Its wheel brings a GMP of its own, so it is built
 # here with the same two libraries.

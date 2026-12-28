@@ -5,7 +5,8 @@ correctly rounded, as in [GNU MPFR](https://www.mpfr.org), which Plimsoll is mea
 
 The Plimsoll line on a ship's hull shows exactly how deep it may float.
 
-Nothing of that works yet: so far there are only the checks that everything else will have to pass.
+It is being built. Arithmetic, comparisons and conversions work in Rust; Python and the elementary
+functions are still missing.
 
 ## Work on it
 
@@ -17,6 +18,21 @@ Then:
 pre-commit install
 ./check
 ```
+
+## Comparison with MPFR
+
+`./compare` asks Plimsoll and MPFR the same random questions, a million of them unless told otherwise,
+and compares every bit of the results, the direction of rounding and the flags. One in three is built
+to be hard: exact, halfway between two numbers, a hair beside that, or at an end of the exponent range.
+A difference is made small and printed.
+
+```sh
+./compare
+./compare fma sqrt --count 10000 --seed 7
+```
+
+MPFR 4.2.2 has a few faults of its own. They are listed in `crates/plimsoll-bench/src/faults.rs`, each
+with its proof, and counted apart from other differences.
 
 ## Benchmarks
 

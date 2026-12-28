@@ -17,6 +17,7 @@ USES = {
     "plimsoll-base": "",
     "plimsoll-digits": "base",
     "plimsoll-number": "base digits",
+    "plimsoll-bench": "base number",
     "plimsoll-py": "base",
 }
 

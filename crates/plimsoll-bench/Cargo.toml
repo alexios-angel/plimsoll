@@ -1,0 +1,15 @@
+[package]
+name = "plimsoll-bench"
+description = "Compares Plimsoll with MPFR, and times it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+plimsoll-base.workspace = true
+plimsoll-number.workspace = true
+
+[lints]
+workspace = true
