@@ -170,8 +170,11 @@ pub fn to_text(
             return Ok((plain("nan".into()), Equal));
         }
         Kind::Infinite => return Ok((plain("inf".into()), Equal)),
-        // No memory holds so many. Below that, there is room for sums and products with this count.
-        _ if count as u64 > 1 << 56 => return Err(Error::Stopped(Stop::Memory)),
+        // No memory holds so many, and no list may have more than isize::MAX bytes, which is 2 GB on a 32-bit system.
+        // Below that, there is room for sums and products with this count.
+        _ if count as u64 > 1 << 56 || isize::try_from(count).is_err() => {
+            return Err(Error::Stopped(Stop::Memory));
+        }
         Kind::Zero => {
             let (mut places, _room) = c.limits.plain_list(count)?;
             places.resize(count, 0);
