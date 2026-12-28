@@ -9,6 +9,29 @@ use crate::divide::TopTwo;
 const FIRST: f64 = (1u64 << 50) as f64;
 const LEFT: u32 = 14;
 
+/// `out = a - b - borrow`. The new borrow comes back.
+///
+/// This stays on its own. As part of a caller that also moves digits, the compiler would mix the two, and lose the
+/// chain of borrows that takes one instruction per digit.
+///
+/// ```
+/// let mut out = [0; 2];
+/// assert!(!plimsoll_digits::subtract_fixed(&mut out, &[0, 3], &[1, 1], false));
+/// assert_eq!(out, [u64::MAX, 1]);
+/// ```
+#[inline(never)]
+pub fn subtract_fixed<const N: usize>(
+    out: &mut [u64; N],
+    a: &[u64; N],
+    b: &[u64; N],
+    mut borrow: bool,
+) -> bool {
+    for i in 0..N {
+        (out[i], borrow) = a[i].borrowing_sub(b[i], borrow);
+    }
+    borrow
+}
+
 /// Divides `high * B + low` by a `divisor` whose highest bit is set, for a `high` below the divisor.
 ///
 /// ```

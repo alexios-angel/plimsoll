@@ -43,3 +43,17 @@ fn a_precision_of_zero_is_refused() {
     assert!(sqrt(&Float::from(2), &mut c).is_err());
     assert!(rec_sqrt(&Float::from(2), &mut c).is_err());
 }
+
+/// A long number that becomes zero or infinite keeps its memory for later. A sum that looks only at the digits must
+/// not take it for a regular number. A test inside the crate found this before any release did.
+#[test]
+fn a_long_number_that_was_reused_for_zero() {
+    let mut c = Context::new(640).unwrap();
+    let third = div(&Float::from(1), &Float::from(3), &mut c).unwrap().0;
+    let mut x = third.clone();
+    sub_to(&mut x, &third, &third, &mut c).unwrap();
+    assert!(x.is_zero());
+    assert_eq!(add(&x, &third, &mut c).unwrap().0, third);
+    div_to(&mut x, &third, &Float::zero(false), &mut c).unwrap();
+    assert!(x.is_infinite() && add(&x, &third, &mut c).unwrap().0.is_infinite());
+}

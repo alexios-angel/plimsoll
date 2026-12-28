@@ -68,6 +68,14 @@ impl Digits {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn get_mut(&mut self) -> &mut [u64] {
+        match self {
+            Digits::Here(count, digits) => &mut digits[..usize::from(*count).min(INLINE)],
+            Digits::There(digits) => digits,
+        }
+    }
+
     /// Room for so many digits, which keep any value that they had.
     #[inline(always)]
     fn prepare(&mut self, count: usize) -> Result<&mut [u64]> {
@@ -288,9 +296,10 @@ impl Float {
         self.kind = kind;
         self.is_negative = is_negative;
         self.precision = precision;
-        // Fast code looks only at this count to see that a number is regular.
-        if let Digits::Here(count, _) = &mut self.digits {
-            *count = 0;
+        // Fast code looks only at the number of digits to see that a number is regular.
+        match &mut self.digits {
+            Digits::Here(count, _) => *count = 0,
+            Digits::There(digits) => digits.clear(),
         }
     }
 }

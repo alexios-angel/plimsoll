@@ -69,6 +69,23 @@ impl Context {
         self.check_range(out, direction)
     }
 
+    /// Rounds a result whose digits are in their place already, with the highest bit set. `below` is what
+    /// follows after them.
+    #[inline(always)]
+    pub(crate) fn finish_here(&mut self, out: &mut Float, below: Below) -> Result<Ordering> {
+        let (precision, rounding, is_negative) = (self.precision, self.rounding, out.is_negative);
+        let digits = out.digits.get_mut();
+        let (direction, is_carry) =
+            round_digits(digits, below.next, below.is_more, precision, rounding, is_negative);
+        if is_carry {
+            if let Some(top) = digits.last_mut() {
+                *top = 1 << 63;
+            }
+            out.exponent += 1;
+        }
+        self.check_range(out, direction)
+    }
+
     /// Looks at the exponent of a rounded result, and raises the flags.
     #[inline(always)]
     pub(crate) fn check_range(&mut self, out: &mut Float, direction: Ordering) -> Result<Ordering> {
@@ -208,9 +225,9 @@ pub(crate) fn unused_bits(precision: u64) -> u32 {
 }
 
 /// What lies below the digits that a result keeps: the next 64 bits, and whether anything follows.
-struct Below {
-    next: u64,
-    is_more: bool,
+pub(crate) struct Below {
+    pub next: u64,
+    pub is_more: bool,
 }
 
 /// Fills `to` from the top with `digits`, moved up by `shift` bits. Zeros follow when there are too few.

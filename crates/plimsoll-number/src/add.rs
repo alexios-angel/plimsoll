@@ -2,10 +2,13 @@
 
 use crate::context::Context;
 use crate::float::{Float, Kind, Part, digits_for};
-use crate::round::Raw;
+use crate::round::{Below, Raw};
 use crate::short::with_count;
 use plimsoll_base::Result;
-use plimsoll_digits::{add_one, add_to as add_digits, shift_left, subtract_from, subtract_one};
+use plimsoll_digits::{
+    add_one, add_to as add_digits, combine_shifted, shift_left, shift_left_in, shift_right,
+    subtract_from, subtract_one,
+};
 use std::cmp::Ordering::{self, Equal, Less};
 
 /// `a + b`, and the direction in which it was rounded.
@@ -78,7 +81,7 @@ fn signed_sum(
     if (1..=64).contains(&c.precision) {
         return crate::short::add_one(out, a, b, is_negative, c);
     }
-    with_count!(c, short::add(out, a, b, is_negative, c), add_any(out, a, b, is_negative, c))
+    with_count!(longer c, short::add(out, a, b, is_negative, c), add_any(out, a, b, is_negative, c))
 }
 
 /// The sum of two numbers of any kind and length.
@@ -91,6 +94,14 @@ pub(crate) fn add_any(
     c: &mut Context,
 ) -> Result<Ordering> {
     if a.kind == Kind::Regular && b.kind == Kind::Regular {
+        let count = digits_for(c.precision);
+        let (x, y) = (a.part(), Part { is_negative, ..b.part() });
+        if x.digits.len() == count
+            && y.digits.len() == count
+            && let Some(direction) = add_equal(out, x, y, c)?
+        {
+            return Ok(direction);
+        }
         return add_parts(out, a.part(), Part { is_negative, ..b.part() }, c);
     }
     special_sum(out, a, b, is_negative, c)
@@ -188,6 +199,65 @@ impl Context {
     }
 }
 
+/// The sum of two regular numbers that have as many digits as the result, without a list for the work. Gives
+/// nothing in the rare cases that the general code has to do.
+#[inline]
+fn add_equal(
+    out: &mut Float,
+    a: Part<'_>,
+    b: Part<'_>,
+    c: &mut Context,
+) -> Result<Option<Ordering>> {
+    // The larger number comes first.
+    let (a, b) = if compare_sizes(a, b) == Less { (b, a) } else { (a, b) };
+    let gap = a.exponent.abs_diff(b.exponent);
+    let count = a.digits.len();
+    if gap / 64 >= count as u64 {
+        return Ok(None);
+    }
+    let (skip, shift) = ((gap / 64) as usize, (gap % 64) as u32);
+    let digits = out.prepare(c.precision)?;
+    // b moves down. What falls off below is kept in `next` and `is_more`.
+    let (lost, kept) = b.digits.split_at(skip);
+    let after = kept[0];
+    let (mut next, mut is_more) = match lost.split_last() {
+        None => (after << 1 << (63 - shift), false),
+        Some((&first, rest)) => (
+            first >> shift | after << 1 << (63 - shift),
+            first << 1 << (63 - shift) != 0 || rest.iter().any(|&digit| digit != 0),
+        ),
+    };
+    let mut exponent = a.exponent;
+    if a.is_negative == b.is_negative {
+        if combine_shifted::<false>(digits, a.digits, kept, shift, false) {
+            is_more |= next & 1 == 1;
+            next = next >> 1 | digits[0] << 63;
+            shift_right(digits, 1);
+            digits[count - 1] |= 1 << 63;
+            exponent += 1;
+        }
+    } else {
+        // 0 minus what is below, where "more" takes one unit of `next` and leaves something positive.
+        let is_borrow = next != 0 || is_more;
+        next = next.wrapping_neg().wrapping_sub(is_more.into());
+        combine_shifted::<true>(digits, a.digits, kept, shift, is_borrow);
+        let shift = digits[count - 1].leading_zeros();
+        if shift == 64 {
+            // More than a digit has cancelled out, or everything.
+            return Ok(None);
+        }
+        if shift > 0 {
+            shift_left_in(digits, next, shift);
+            next <<= shift;
+            exponent -= i64::from(shift);
+        }
+    }
+    out.kind = Kind::Regular;
+    out.is_negative = a.is_negative;
+    out.exponent = exponent;
+    c.finish_here(out, Below { next, is_more }).map(Some)
+}
+
 /// The sum of two regular numbers.
 pub(crate) fn add_parts(
     out: &mut Float,
@@ -260,4 +330,61 @@ pub(crate) fn compare_sizes(a: Part<'_>, b: Part<'_>) -> Ordering {
     };
     debug_assert!(Less < Equal);
     a.exponent.cmp(&b.exponent).then_with(digits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Round;
+    use plimsoll_base::Random;
+
+    /// A number whose digits are random, or often all ones or zeros, which gives long carries.
+    fn number(random: &mut Random, count: usize, unused: u32, exponent: i64) -> Float {
+        let kind = random.word() as usize % 3;
+        let mut digits = random.digits(count, kind);
+        digits[count - 1] |= 1 << 63;
+        digits[0] = digits[0] >> unused << unused;
+        let mut x = Float::default();
+        x.prepare(64 * count as u64 - u64::from(unused)).unwrap().copy_from_slice(&digits);
+        (x.kind, x.exponent, x.is_negative) = (Kind::Regular, exponent, random.word() & 1 == 1);
+        x
+    }
+
+    /// Every short way gives what the general code gives.
+    #[test]
+    fn short_ways_agree_with_the_general_code() {
+        let mut random = Random::new(7);
+        let roundings = [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away];
+        for i in 0..60_000usize {
+            let count = 1 + i % 40;
+            let unused = [0, 1, 11, 63][i / 40 % 4];
+            // Most gaps are small, some pass whole digits, and some more than all of them.
+            let gap = match i % 5 {
+                0 => 0,
+                1 | 2 => random.word() % 70,
+                3 => random.word() % (64 * count as u64 + 70),
+                _ => random.word() % 3,
+            } as i64;
+            let a = number(&mut random, count, unused, 0);
+            let mut b = number(&mut random, count, unused, if i % 2 == 0 { gap } else { -gap });
+            if i % 11 == 0 {
+                // Nearly the same digits, so that most of them cancel out.
+                b.clone_from(&a);
+                b.is_negative = !a.is_negative;
+                b.digits.get_mut()[(i / 11) % count] ^= 1 << (63 - unused.max(1));
+                b.digits.get_mut()[count - 1] |= 1 << 63;
+            }
+            let mut c = Context::new(a.precision()).unwrap();
+            c.rounding = roundings[i % 7 % 5];
+            let mut general = c.clone();
+            let (mut fast, mut slow) = (Float::default(), Float::default());
+            let direction = add_to(&mut fast, &a, &b, &mut c).unwrap();
+            let expected = add_parts(&mut slow, a.part(), b.part(), &mut general).unwrap();
+            assert_eq!(direction, expected, "{a:?} + {b:?}");
+            assert_eq!((fast.kind, fast.exponent), (slow.kind, slow.exponent), "{a:?} + {b:?}");
+            assert_eq!(fast.part().digits, slow.part().digits, "{a:?} + {b:?}");
+            assert_eq!(fast.is_negative, slow.is_negative, "{a:?} + {b:?}");
+            assert_eq!(c.flags, general.flags, "{a:?} + {b:?}");
+        }
+    }
 }

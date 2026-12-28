@@ -1,4 +1,5 @@
-//! Sums and products of numbers of one to four digits, when both operands and the result have equally many.
+//! Sums and products of numbers of one to four digits, when both operands and the result have equally many. Sums
+//! have it for up to 16.
 //!
 //! These are arrays of a fixed size, so the compiler unrolls the loops, and nothing is allocated. Whatever is
 //! rare is left to the general code.
@@ -21,11 +22,14 @@ pub(crate) struct Long<const N: usize> {
     pub is_more: bool,
 }
 
-/// The digits of a regular number, if they are in the number itself.
+/// The digits of a regular number, if there are N of them.
 #[inline(always)]
 pub(crate) fn digits_of<const N: usize>(x: &Float) -> Option<&[u64; N]> {
     match &x.digits {
-        Digits::Here(count, digits) if usize::from(*count) == N => digits.first_chunk(),
+        Digits::Here(count, digits) if N <= INLINE && usize::from(*count) == N => {
+            digits.first_chunk()
+        }
+        Digits::There(digits) if N > INLINE => digits.as_slice().try_into().ok(),
         _ => None,
     }
 }
@@ -55,15 +59,22 @@ impl Context {
         digits[0] = low >> unused << unused;
         let mut carry;
         (digits[0], carry) = digits[0].overflowing_add(u64::from(grows) << unused);
-        for digit in &mut digits[1..] {
-            (*digit, carry) = digit.overflowing_add(carry.into());
+        if N <= INLINE {
+            for digit in &mut digits[1..] {
+                (*digit, carry) = digit.overflowing_add(carry.into());
+            }
+        } else if carry {
+            // With so many digits, following a carry that hardly ever comes would take longer than the branch.
+            carry = plimsoll_digits::add_one(&mut digits[1..]);
         }
         if carry {
             digits[N - 1] = 1 << 63;
             exponent += 1;
         }
         let direction = if is_exact { Equal } else { direction(grows, is_negative) };
-        if let Digits::Here(count, all) = &mut out.digits {
+        if N > INLINE {
+            out.prepare(self.precision)?.copy_from_slice(&digits);
+        } else if let Digits::Here(count, all) = &mut out.digits {
             *count = N as u8;
             all[..N].copy_from_slice(&digits);
         } else {
@@ -170,21 +181,38 @@ pub(crate) fn add<const N: usize>(
     }
     let mut borrow;
     (low, borrow) = 0u64.overflowing_sub(low);
-    for i in 0..N {
-        let above = if i + 1 < N { y[i + 1] } else { 0 };
-        (digits[i], borrow) = x[i].borrowing_sub(shift_down(above, y[i], gap), borrow);
+    if N > INLINE {
+        plimsoll_digits::subtract_fixed(&mut digits, x, &moved_down(y, gap), borrow);
+    } else {
+        for i in 0..N {
+            let above = if i + 1 < N { y[i + 1] } else { 0 };
+            (digits[i], borrow) = x[i].borrowing_sub(shift_down(above, y[i], gap), borrow);
+        }
     }
     let shift = digits[N - 1].leading_zeros();
     if shift == 64 {
         return crate::add::add_any(out, a, b, b_is_negative, c);
     }
-    for i in (1..N).rev() {
-        digits[i] = shift_up(digits[i], digits[i - 1], shift);
+    // Into another array, so that the compiler can use vectors.
+    let mut moved = [0; N];
+    moved[0] = shift_up(digits[0], low, shift);
+    for i in 1..N {
+        moved[i] = shift_up(digits[i], digits[i - 1], shift);
     }
-    digits[0] = shift_up(digits[0], low, shift);
     let next = low << shift;
     exponent -= i64::from(shift);
-    c.finish_short(out, Long { is_negative, exponent, digits, next, is_more: false })
+    c.finish_short(out, Long { is_negative, exponent, digits: moved, next, is_more: false })
+}
+
+/// All digits, moved down by less than 64 bits.
+#[inline(always)]
+fn moved_down<const N: usize>(x: &[u64; N], shift: u32) -> [u64; N] {
+    let mut moved = [0; N];
+    for i in 0..N - 1 {
+        moved[i] = shift_down(x[i + 1], x[i], shift);
+    }
+    moved[N - 1] = x[N - 1] >> shift;
+    moved
 }
 
 /// The lower digit of a pair that was moved down by less than 64 bits.
@@ -246,7 +274,26 @@ pub(crate) fn multiply<const N: usize>(
 
 /// Calls a function of a module for the number of digits that the result has, or another one if that is
 /// too large.
+///
+/// `longer` also covers 5 to 16 digits.
 macro_rules! with_count {
+    (longer $c:expr, $module:ident::$function:ident($($argument:expr),*), $other:expr) => {
+        match $c.precision.div_ceil(64) {
+            5 => crate::$module::$function::<5>($($argument),*),
+            6 => crate::$module::$function::<6>($($argument),*),
+            7 => crate::$module::$function::<7>($($argument),*),
+            8 => crate::$module::$function::<8>($($argument),*),
+            9 => crate::$module::$function::<9>($($argument),*),
+            10 => crate::$module::$function::<10>($($argument),*),
+            11 => crate::$module::$function::<11>($($argument),*),
+            12 => crate::$module::$function::<12>($($argument),*),
+            13 => crate::$module::$function::<13>($($argument),*),
+            14 => crate::$module::$function::<14>($($argument),*),
+            15 => crate::$module::$function::<15>($($argument),*),
+            16 => crate::$module::$function::<16>($($argument),*),
+            _ => crate::short::with_count!($c, $module::$function($($argument),*), $other),
+        }
+    };
     ($c:expr, $module:ident::$function:ident($($argument:expr),*), $other:expr) => {
         match $c.precision {
             // A precision of 0 is refused by the general code.

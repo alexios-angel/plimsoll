@@ -4,6 +4,9 @@
 
 use std::cmp::Ordering;
 
+/// How many digits are worked on together where vectors help.
+const BLOCK: usize = 8;
+
 /// The digits without the zeros at the top.
 #[inline]
 pub fn trim(x: &[u64]) -> &[u64] {
@@ -59,9 +62,16 @@ pub fn subtract(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
 /// `sum += b`, for a `b` that is not longer than `sum`.
 #[inline]
 pub fn add_to(sum: &mut [u64], b: &[u64]) -> bool {
-    let mut carry = false;
     let (low, high) = sum.split_at_mut(b.len());
-    for (sum, &b) in low.iter_mut().zip(b) {
+    let mut carry = false;
+    // In blocks of known length, the carry can stay in the processor's flag.
+    let ((sums, last), (blocks, rest)) = (low.as_chunks_mut::<8>(), b.as_chunks::<8>());
+    for (sum, b) in sums.iter_mut().zip(blocks) {
+        for i in 0..8 {
+            (sum[i], carry) = sum[i].carrying_add(b[i], carry);
+        }
+    }
+    for (sum, &b) in last.iter_mut().zip(rest) {
         (*sum, carry) = sum.carrying_add(b, carry);
     }
     carry && add_one(high)
@@ -70,9 +80,15 @@ pub fn add_to(sum: &mut [u64], b: &[u64]) -> bool {
 /// `rest -= b`, for a `b` that is not longer than `rest`.
 #[inline]
 pub fn subtract_from(rest: &mut [u64], b: &[u64]) -> bool {
-    let mut borrow = false;
     let (low, high) = rest.split_at_mut(b.len());
-    for (rest, &b) in low.iter_mut().zip(b) {
+    let mut borrow = false;
+    let ((rests, last), (blocks, left)) = (low.as_chunks_mut::<8>(), b.as_chunks::<8>());
+    for (rest, b) in rests.iter_mut().zip(blocks) {
+        for i in 0..8 {
+            (rest[i], borrow) = rest[i].borrowing_sub(b[i], borrow);
+        }
+    }
+    for (rest, &b) in last.iter_mut().zip(left) {
         (*rest, borrow) = rest.borrowing_sub(b, borrow);
     }
     borrow && subtract_one(high)
@@ -167,11 +183,120 @@ pub fn shift_left(out: &mut [u64], a: &[u64], shift: u32) -> u64 {
 /// Moves a number down by less than 64 bits.
 #[inline]
 pub fn shift_right(x: &mut [u64], shift: u32) {
+    let Some(last) = x.len().checked_sub(1) else { return };
     if shift == 0 {
         return;
     }
-    let mut above = 0;
-    for x in x.iter_mut().rev() {
-        (*x, above) = (*x >> shift | above, *x << (64 - shift));
+    // A copy of a few digits lets the compiler use vectors.
+    let mut start = 0;
+    while let Some(&block) = x[start..].first_chunk::<{ BLOCK + 1 }>() {
+        for (i, x) in x[start..start + BLOCK].iter_mut().enumerate() {
+            *x = block[i] >> shift | block[i + 1] << (64 - shift);
+        }
+        start += BLOCK;
+    }
+    for i in start..last {
+        x[i] = x[i] >> shift | x[i + 1] << (64 - shift);
+    }
+    x[last] >>= shift;
+}
+
+/// `out = a + b / 2^shift`, or minus with `IS_MINUS`, where the bits that fall off are ignored, but `carry` comes
+/// in at the bottom. The shift is below 64, and b is not longer than a. The new carry comes back.
+#[inline]
+pub fn combine_shifted<const IS_MINUS: bool>(
+    out: &mut [u64],
+    a: &[u64],
+    b: &[u64],
+    shift: u32,
+    mut carry: bool,
+) -> bool {
+    // The moved digits wait in a short list. So vectors do the shifts, and one chain of carries the rest, while
+    // long numbers go through memory only once.
+    let mut ready = [0; 4 * BLOCK];
+    let mut left = b;
+    for (out, a) in out.chunks_mut(4 * BLOCK).zip(a.chunks(4 * BLOCK)) {
+        let ready = &mut ready[..a.len()];
+        let count = left.len().min(ready.len());
+        let moved = |low: u64, high: u64| low >> shift | high << 1 << (63 - shift);
+        let mut start = 0;
+        while let Some(block) = left[start..].first_chunk::<{ BLOCK + 1 }>()
+            && let Some(ready) = ready[start..].first_chunk_mut::<BLOCK>()
+        {
+            for i in 0..BLOCK {
+                ready[i] = moved(block[i], block[i + 1]);
+            }
+            start += BLOCK;
+        }
+        for (ready, pair) in ready[start..].iter_mut().zip(left[start..].windows(2)) {
+            *ready = moved(pair[0], pair[1]);
+        }
+        if count == left.len() {
+            // The highest digit of b has none above it, and zeros follow.
+            if let Some(&top) = left.last() {
+                ready[count - 1] = top >> shift;
+            }
+            ready[count..].fill(0);
+        }
+        left = &left[count..];
+        carry = if IS_MINUS {
+            subtract_all(out, a, ready, carry)
+        } else {
+            add_all(out, a, ready, carry)
+        };
+    }
+    carry
+}
+
+/// `out = a + b + carry` for lists of the same length. The new carry comes back.
+///
+/// This isn't part of its callers, because the compiler would mix it with their vectors and lose the chain of
+/// carries, which is one instruction per digit. The blocks have a known length for the same reason.
+#[inline(never)]
+fn add_all(out: &mut [u64], a: &[u64], b: &[u64], mut carry: bool) -> bool {
+    let ((outs, last), (a, a_last), (b, b_last)) =
+        (out.as_chunks_mut::<8>(), a.as_chunks::<8>(), b.as_chunks::<8>());
+    for ((out, a), b) in outs.iter_mut().zip(a).zip(b) {
+        for i in 0..8 {
+            (out[i], carry) = a[i].carrying_add(b[i], carry);
+        }
+    }
+    for ((out, a), &b) in last.iter_mut().zip(a_last).zip(b_last) {
+        (*out, carry) = a.carrying_add(b, carry);
+    }
+    carry
+}
+
+/// `out = a - b - borrow`, like [`add_all`].
+#[inline(never)]
+fn subtract_all(out: &mut [u64], a: &[u64], b: &[u64], mut borrow: bool) -> bool {
+    let ((outs, last), (a, a_last), (b, b_last)) =
+        (out.as_chunks_mut::<8>(), a.as_chunks::<8>(), b.as_chunks::<8>());
+    for ((out, a), b) in outs.iter_mut().zip(a).zip(b) {
+        for i in 0..8 {
+            (out[i], borrow) = a[i].borrowing_sub(b[i], borrow);
+        }
+    }
+    for ((out, a), &b) in last.iter_mut().zip(a_last).zip(b_last) {
+        (*out, borrow) = a.borrowing_sub(b, borrow);
+    }
+    borrow
+}
+
+/// Moves a number up by 1 to 63 bits. The bits at the top fall off, and the highest ones of `below` come in.
+#[inline]
+pub fn shift_left_in(x: &mut [u64], below: u64, shift: u32) {
+    let mut end = x.len();
+    while let Some(&block) = x[..end].last_chunk::<{ BLOCK + 1 }>() {
+        for (i, x) in x[end - BLOCK..end].iter_mut().enumerate() {
+            *x = block[i + 1] << shift | block[i] >> (64 - shift);
+        }
+        end -= BLOCK;
+    }
+    for i in (1..end).rev() {
+        x[i] = x[i] << shift | x[i - 1] >> (64 - shift);
+    }
+    if let Some(x) = x.first_mut() {
+        *x = *x << shift | below >> (64 - shift);
     }
 }
