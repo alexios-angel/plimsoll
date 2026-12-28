@@ -109,7 +109,7 @@ fn any_call_comes_back() {
         if let Ok(ratio) = &ratio {
             look! {
                 add_fraction(&x, ratio, c); sub_fraction(&x, ratio, c); mul_fraction(&x, ratio, c);
-                div_fraction(&x, ratio, c);
+                div_fraction(&x, ratio, c); fraction_div(ratio, &x, c);
             }
             let _ = compare_fraction(&x, ratio, c);
         }

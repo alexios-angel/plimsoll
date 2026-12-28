@@ -546,3 +546,10 @@ file = "crates/plimsoll-number/src/text.rs"
 old = "        if largest >= base {"
 new = "        if largest >= 10 {"
 test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a fraction divided by a number forgets the lower half of the fraction"
+file = "crates/plimsoll-number/src/fraction.rs"
+old = '            let product = Product::new(y.part(), x.below.part(), c)?;'
+new = '            let product = Product::new(y.part(), y.part(), c)?;'
+test = "plimsoll-number --test ways"

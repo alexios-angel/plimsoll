@@ -111,3 +111,29 @@ fn comparisons_agree_with_differences() {
         assert_eq!(a == b, order.is_eq());
     }
 }
+
+/// p / q / x is p / (q * x), and there, both sides are whole numbers.
+#[test]
+fn a_fraction_divided_agrees_with_a_quotient() {
+    let mut random = Random::new(5);
+    for i in 0..10_000 {
+        let c = context(&mut random, [64, 256, 1100][i % 3]);
+        let [p, q, x] = [(); 3].map(|()| number(&mut random, 200));
+        let ratio = Fraction::new(p.is_negative(), p.digits(), q.digits()).unwrap();
+        let whole = |x: &Float, sign| Float::from_digits(sign, x.digits(), 0).unwrap();
+        let product = mul_exact(&whole(&q, false), &x);
+        let quotient = answer(&c, |c| div(&whole(&p, p.is_negative()), &product, c));
+        assert_eq!(
+            answer(&c, |c| fraction_div(&ratio, &x, c)),
+            quotient,
+            "{p:?} {q:?} {x:?} {c:?}"
+        );
+    }
+}
+
+fn mul_exact(x: &Float, y: &Float) -> Float {
+    let (product, direction) =
+        mul(x, y, &mut Context::new(x.precision() + y.precision()).unwrap()).unwrap();
+    assert_eq!(direction, Ordering::Equal);
+    product
+}

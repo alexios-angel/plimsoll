@@ -33,7 +33,8 @@ pub use convert::*;
 pub use divide::{div, div_to};
 pub use float::{Float, Kind};
 pub use fraction::{
-    Fraction, add_fraction, compare_fraction, div_fraction, mul_fraction, sub_fraction,
+    Fraction, add_fraction, compare_fraction, div_fraction, fraction_div, mul_fraction,
+    sub_fraction,
 };
 pub use multiply::{fma, fma_to, fmma, fmms, fms, mul, mul_to, sqr, sqr_to};
 pub use neighbour::{next_above, next_below, next_toward};

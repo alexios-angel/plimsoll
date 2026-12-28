@@ -146,6 +146,27 @@ pub fn div_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
     Ok((out, direction))
 }
 
+/// A fraction divided by `y`, and the direction in which it was rounded.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, Fraction, fraction_div};
+/// let mut c = Context::new(53).unwrap();
+/// let half = Fraction::new(false, &[1], &[2]).unwrap();
+/// assert_eq!(fraction_div(&half, &Float::from(2), &mut c).unwrap().0, Float::from(0.25));
+/// ```
+pub fn fraction_div(x: &Fraction, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+    let mut out = Float::default();
+    let direction = match x.special() {
+        Some(special) => crate::divide::div_to(&mut out, &special, y, c)?,
+        None if !y.is_regular() => crate::divide::div_to(&mut out, &x.above, y, c)?,
+        None => {
+            let product = Product::new(y.part(), x.below.part(), c)?;
+            divide_with_rest(&mut out, x.above.part(), product.part(), false, c)?
+        }
+    };
+    Ok((out, direction))
+}
+
 /// Compares a number with a fraction. NaN is taken for equal, and raises the range flag.
 ///
 /// ```
