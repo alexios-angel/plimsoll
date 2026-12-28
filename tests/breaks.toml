@@ -24,6 +24,13 @@ new = "        let room = self.room(0)?;"
 test = "plimsoll-base --lib"
 
 [[break]]
+why = "two threads that take memory at the same moment count it once"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "taken.compare_exchange_weak(now, sum, Ordering::Relaxed, Ordering::Relaxed) {"
+new = "Ok::<usize, usize>(taken.swap(sum, Ordering::Relaxed)) {"
+test = "plimsoll-base --lib"
+
+[[break]]
 why = "the limits keep memory without end"
 file = "crates/plimsoll-base/src/limits.rs"
 old = ".sum::<usize>() + bytes > KEPT {"

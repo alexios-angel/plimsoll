@@ -122,10 +122,15 @@ impl Limits {
     /// Asks for memory before a large table is made. It counts as taken until the answer is dropped.
     pub fn room(&self, bytes: usize) -> Result<Room> {
         let Some((allowed, taken)) = &self.memory else { return Ok(Room(None)) };
-        let fits = |now: usize| now.checked_add(bytes).filter(|sum| sum <= allowed);
-        match taken.fetch_update(Ordering::Relaxed, Ordering::Relaxed, fits) {
-            Ok(_) => Ok(Room(Some((bytes, Arc::clone(taken))))),
-            Err(_) => Err(Error::Stopped(Stop::Memory)),
+        let mut now = taken.load(Ordering::Relaxed);
+        loop {
+            let sum = now.checked_add(bytes).filter(|sum| sum <= allowed);
+            let sum = sum.ok_or(Error::Stopped(Stop::Memory))?;
+            match taken.compare_exchange_weak(now, sum, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return Ok(Room(Some((bytes, Arc::clone(taken))))),
+                // Another thread was faster. Then its sum is the one to go on from.
+                Err(other) => now = other,
+            }
         }
     }
 
@@ -248,6 +253,7 @@ impl<T: Send> Drop for Memory<'_, T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+    use std::thread;
 
     #[test]
     fn an_interrupt_stops_the_work() {
@@ -295,5 +301,17 @@ mod tests {
         assert!(copy.room(6).is_err());
         assert!(copy.room(usize::MAX).is_err());
         assert!(copy.room(4).is_ok());
+    }
+
+    #[test]
+    fn threads_that_share_a_limit_lose_no_count() {
+        let limits = Limits::none().with_bytes(40_000);
+        let take = || (0..10_000).map(|_| limits.room(1).unwrap()).collect::<Vec<_>>();
+        let taken = thread::scope(|scope| {
+            [(); 4].map(|()| scope.spawn(take)).map(|thread| thread.join().unwrap())
+        });
+        assert!(limits.room(1).is_err());
+        drop(taken);
+        assert!(limits.room(40_000).is_ok());
     }
 }
