@@ -187,26 +187,15 @@ pub(crate) fn inverse_root_any(out: &mut Float, a: &Float, c: &mut Context) -> R
 
 /// `1 / sqrt(a)`, if an approximation is enough to round it.
 fn inverse_root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Option<Ordering>> {
-    // The root gets two digits more than the result, and the quotient one.
-    let size = digits_for(c.precision).saturating_add(2);
-    let mut work = c.work(size.saturating_mul(4))?;
-    let (digits, others) = work.split_at_mut(size);
-    let (root, square) = others.split_at_mut(size);
+    // One digit more than the result has, and one below that is 0.
+    let count = digits_for(c.precision).saturating_add(1);
+    let mut work = c.work(count.saturating_mul(3).saturating_add(3))?;
+    let (digits, square) = work.split_at_mut(count + 1);
     copy_even(square, a);
-    plimsoll_digits::root_high(root, square, &c.limits)?;
-    // The true root r * B^size has r from 1/2 to 1, so this is never too large.
-    if root[size - 1] >> 63 == 0 {
-        root.fill(0);
-        root[size - 1] = 1 << 63;
-    }
-    // Divide a half by it, which gives 1 / 2r.
-    let rest = &mut square[1..];
-    rest.fill(0);
-    rest[2 * size - 2] = 1 << 63;
-    plimsoll_digits::quotient_high(&mut digits[1..], rest, root, &c.limits)?;
-    // The root was too small by less than 7 units, which is 14 / B^size of its size, so the quotient is too large by
-    // less than 14 / B of a unit. With that, the true one is larger than the digits less 2, by less than 4 units.
-    plimsoll_digits::subtract_from(&mut digits[1..], &[2]);
+    // The true result is larger than the digits less 1, and by less than 3 units. What was cut off from a, at twice
+    // the length, adds much less than one.
+    plimsoll_digits::inverse_root_high(&mut digits[1..], square, &c.limits)?;
+    plimsoll_digits::subtract_one(&mut digits[1..]);
     let mut direction = None;
     if is_settled(digits, c.precision, 4) {
         let exponent = 1 - half_up(a.exponent);

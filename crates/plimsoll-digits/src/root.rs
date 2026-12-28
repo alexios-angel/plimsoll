@@ -8,10 +8,12 @@
 //! and Marco Bodrato.
 
 use crate::add_multiple;
-use crate::basic::{add_one, add_to, compare_same, shift_right, subtract_from, subtract_one, trim};
+use crate::basic::{
+    add_one, add_to, compare_same, shift_left_in, shift_right, subtract_from, subtract_one, trim,
+};
 use crate::divide::{divide_normalized, quotient_high};
 use crate::fixed::root_of_pair;
-use crate::multiply::square;
+use crate::multiply::{multiply, square};
 use plimsoll_base::{Limits, Result};
 
 /// The square root of `a`, rounded down, for an `a` of an even number of digits, one of whose two highest
@@ -115,9 +117,108 @@ pub fn root_high(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<()>
     Ok(())
 }
 
+/// From this many digits on, Newton's method finds reciprocals of roots faster than a root and a division.
+const NEWTON: usize = 200;
+
+/// `1 / 2r` for the root r of `a`, where both have their point before the first digit, and `a` is from 1/4 to 1.
+/// `a` has two digits more than twice as many as `out`, and is used up. As in [`quotient_high`], **the true result
+/// is larger than `out` - 1 and smaller than `out` + 2.** If it is 1, `out` is the largest number below.
+///
+/// ```
+/// use plimsoll_base::Limits;
+/// let mut out = [0];
+/// plimsoll_digits::inverse_root_high(&mut out, &mut [0, 0, 0, 1 << 62], &Limits::none()).unwrap();
+/// assert_eq!(out, [u64::MAX]); // The root is 1/2.
+/// ```
+pub fn inverse_root_high(out: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<()> {
+    let n = out.len();
+    if n >= NEWTON {
+        return newton_step(out, a, limits);
+    }
+    let mut root = vec![0; n + 1];
+    root_high(&mut root, a, limits)?;
+    // The true root is at least 1/2, so this is never too large.
+    if root[n] >> 63 == 0 {
+        root.fill(0);
+        root[n] = 1 << 63;
+    }
+    // The root was too small by less than 6 units, which is 12 / B^(n + 1) of its size. So the quotient of a half is
+    // too large by less than 12 / B units, and the bound of `quotient_high` has room for that: it comes from whole
+    // numbers and errors of at most 2 * n / B.
+    let half = &mut a[1..];
+    half.fill(0);
+    half[2 * n] = 1 << 63;
+    quotient_high(out, half, &root, limits)
+}
+
+/// Doubles the number of digits. Let t be the true result, and w = t * (1 - d) one with h digits. Then
+/// e = 1 - 4 * a * w^2 is 2 * d - d^2, and w + w * e / 2 is t * (1 - 3/2 * d^2 + d^3 / 2).
+///
+/// With h = n / 2 + 2 and d below 7 / B^h, this is too small by less than 74 / B^3 units of n digits. Cutting off a
+/// makes e larger by up to 4 / B^(n + 2), and cutting off e makes it smaller by as much. Both change the result by
+/// less than 3 / B^2 units. The last product is rounded down, which makes it smaller by less than one unit.
+fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
+    let n = out.len();
+    let h = n / 2 + 2;
+    let mut w = vec![0; h];
+    inverse_root_high(&mut w, &mut a[a.len() - 2 * h - 2..].to_vec(), limits)?;
+    // Now it is never too large, and too small by less than 3 units, which is 6 / B^h of its size.
+    subtract_one(&mut w);
+    let mut power = vec![0; 2 * h];
+    square(&mut power, &w, limits)?;
+    let mut product = vec![0; 2 * h + n + 2];
+    multiply(&mut product, &power, &a[a.len() - n - 2..], limits)?;
+    // This is (1 - e) / 4. Only the digits of e / 4 with a weight of at least B^-(n + 2) count, and those before
+    // the first h - 1 are 0. Adding all bits turned over is one unit less than subtracting, which is cut off, too.
+    let error = &mut product[2 * h..];
+    let top = error.len() - 1;
+    error[top] ^= 3 << 62;
+    error.iter_mut().for_each(|digit| *digit = !*digit);
+    let error = &error[..n + 3 - h];
+    // The change is w * e / 2, which is twice the product of w and e / 4.
+    let mut change = vec![0; n + 3];
+    multiply(&mut change, error, &w, limits)?;
+    shift_left_in(&mut change, 0, 1);
+    out[..n - h].fill(0);
+    out[n - h..].copy_from_slice(&w);
+    if add_to(out, &change[h + 2..]) {
+        out.fill(u64::MAX);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The product of the result and twice the root, with one unit more or less, is on both sides of 1.
+    #[test]
+    fn inverse_roots_stay_within_their_bound() {
+        let mut random = Random::new(3);
+        for i in 0..1_500 {
+            let n = 1 + i % 20 + if i % 100 == 0 { 1_990 + i / 10 } else { 0 };
+            let mut a = random.digits(2 * n + 2, i % 3);
+            a[2 * n + 1] |= 1 << (62 + i / 3 % 2);
+            let mut out = vec![0; n];
+            inverse_root_high(&mut out, &mut a.clone(), &Limits::none()).unwrap();
+            // out <= t + 1 means that 4 * a * (out - 1)^2 is at most 1. The other side is 4 * a * (out + 2)^2 > 1.
+            let compare_with_one = |x: &[u64]| {
+                let (mut power, mut product) = (vec![0; 2 * n + 2], vec![0; 4 * n + 4]);
+                square(&mut power, x, &Limits::none()).unwrap();
+                multiply(&mut product, &power, &a, &Limits::none()).unwrap();
+                let mut quarter = vec![0; 4 * n + 4];
+                quarter[4 * n + 1] = 1 << 62;
+                compare_same(&product, &quarter)
+            };
+            let (mut below, mut above) = (out.clone(), out);
+            below.push(0);
+            above.push(0);
+            subtract_one(&mut below);
+            add_to(&mut above, &[2]);
+            assert!(compare_with_one(&below).is_le(), "{n} digits: too large");
+            assert!(compare_with_one(&above).is_gt(), "{n} digits: too small");
+        }
+    }
     use crate::basic::compare;
 
     #[test]

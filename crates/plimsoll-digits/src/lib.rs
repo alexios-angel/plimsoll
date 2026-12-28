@@ -45,4 +45,4 @@ pub(crate) use rows_x86::add_rows;
 pub(crate) use modulus::{Fixed, Modulus};
 pub use multiply::{multiply, square};
 pub use radix::{from_radix, to_radix};
-pub use root::{root_high, square_root};
+pub use root::{inverse_root_high, root_high, square_root};
