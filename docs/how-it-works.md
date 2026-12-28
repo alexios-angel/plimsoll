@@ -23,7 +23,7 @@ flowchart TD
     bench["<b>plimsoll-bench</b><br>questions for MPFR, and timing"] --> number
     number["<b>plimsoll-number</b><br>numbers, contexts, rounding, all operations"] --> digits
     digits["<b>plimsoll-digits</b><br>fast loops over lists of 64-bit digits"] --> base
-    py["<b>plimsoll-py</b><br>the Python package, only just begun"] --> base
+    py["<b>plimsoll-py</b><br>the Python package"] --> number
     base["<b>plimsoll-base</b><br>errors, and limits for long calls"]
 ```
 

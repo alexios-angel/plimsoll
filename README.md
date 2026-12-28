@@ -12,7 +12,7 @@
 
 **Plimsoll computes with numbers as long as you like, and gets every last bit right.** 😎 It is
 [GNU MPFR](https://www.mpfr.org), the library behind Julia's `BigFloat`, SageMath's real numbers and
-the constants in GCC, written again in pure Rust.
+the constants in GCC, written again in pure Rust, with a package for Python.
 
 The Plimsoll line on a ship's hull shows exactly how deep it may float.
 
@@ -25,7 +25,7 @@ The Plimsoll line on a ship's hull shows exactly how deep it may float.
 | You are | Start here |
 |---|---|
 | 🌱 new to all this | [The answer is 5. Your computer says 100](#-the-answer-is-5-your-computer-says-100) |
-| 🧪 here to play | [Try it](#-try-it) |
+| 🧪 here to play | [Try it in Rust](#-try-it), or [in Python](#-in-python) |
 | 🧭 coming from MPFR | [The same thing in Rust](#-coming-from-mpfr) |
 | 🏁 wondering about speed | [How fast is it?](#-how-fast-is-it) |
 | 🔬 here for the insides | [How Plimsoll works](docs/how-it-works.md) |
@@ -48,9 +48,9 @@ The Plimsoll line on a ship's hull shows exactly how deep it may float.
 </details>
 
 > [!NOTE]
-> Plimsoll is young. Arithmetic, roots, comparisons and conversions work in Rust. Functions such as
-> `exp` and `sin` come next, and so does the Python package. [What works](#-what-works) says what is
-> missing, too. Names may still change, and it isn't on crates.io or PyPI yet.
+> Plimsoll is young. Arithmetic, roots, comparisons and conversions work, in Rust and in Python.
+> Functions such as `exp` and `sin` come next. [What works](#-what-works) says what is missing, too.
+> Names may still change, and it isn't on crates.io or PyPI yet.
 
 ## 🌊 The answer is 5. Your computer says 100
 
@@ -197,6 +197,49 @@ You decide where a result goes when it lies between two numbers. There are five 
 | `Zero` | towards 0 | 0.3333333333333333 | -0.3333333333333333 | `RNDZ` |
 | `Away` | away from 0 | 0.33333333333333337 | -0.33333333333333337 | `RNDA` |
 
+## 🐍 In Python
+
+You need Python 3.11 or newer, and [Rust](https://rustup.rs), because there are no ready-made packages
+yet:
+
+```sh
+pip install git+https://github.com/alexios-angel/plimsoll
+```
+
+```python
+from fractions import Fraction
+from plimsoll import Context
+
+c = Context(prec=53)  # as many bits as a float
+third = c.fdiv(1, 3)
+assert str(third) == "0.3333333333333333"
+assert third.direction == -1  # a hair too low
+assert str(c.fdiv(1, 3, rounding="u")) == "0.33333333333333337"
+assert c.flags.inexact
+
+# Operators round as the context says. An int, a float and a Fraction go in with their exact value.
+assert third * 3 == 1
+assert third != Fraction(1, 3)  # comparisons don't round
+assert c.fsum([1e100, 1, -1e100]) == 1
+
+# The loop from the start, with 512 bits.
+c = Context(prec=512)
+x, y = c.mpf(4), c.mpf(4.25)
+for step in range(98):
+    x, y = y, 108 - (815 - 1500 / x) / y
+assert float(y) == 5
+```
+
+- **All functions are methods of a context.** They have mpmath's names, such as `mpf`, `fadd`, `sqrt`,
+  `fsum` and `nstr`, or MPFR's if mpmath doesn't have them, such as `fma`. `help(Context)` lists them.
+- **The letters for rounding are mpmath's, too:** `n` nearest, `c` up, `f` down, `d` towards 0, `u` away
+  from 0. Mind the last one: it is not MPFR's `RNDU`.
+- **Each call takes `prec=`, `rounding=`, `seconds=` and `megabytes=`** if it needs something else than
+  the context has.
+- **NumPy arrays** go in and come out: `c.sqrt(array)` gives an array of numbers.
+- **What you see is the shortest text** that gives the same number back, as with Python's own `float`.
+- **Long calls** let other threads run, and Ctrl-C stops them.
+
 ## 🧭 Coming from MPFR
 
 The results are MPFR's, bit for bit, with the same directions and flags. What differs is who owns the
@@ -227,13 +270,13 @@ settings:
 
 | Area | In Rust | In Python |
 |---|---|---|
-| Sums, products, quotients, squares | ✅ | next |
-| √x, 1/√x and the hypotenuse | ✅ | next |
-| Several steps, rounded once: a × b + c, sums and dot products of lists | ✅ | next |
-| Comparing, and the next number up or down | ✅ | next |
-| From and to doubles, whole numbers and fractions, and text to any base from 2 to 62 | ✅ | next |
-| Rounding to whole numbers, remainders | ✅ | next |
-| Flags, exponent range, the tiny numbers of IEEE formats | ✅ | next |
+| Sums, products, quotients, squares | ✅ | ✅ |
+| √x, 1/√x and the hypotenuse | ✅ | ✅ |
+| Several steps, rounded once: a × b + c, sums and dot products of lists | ✅ | ✅ |
+| Comparing, and the next number up or down | ✅ | ✅ |
+| From and to doubles, whole numbers and fractions, and text to any base from 2 to 62 | ✅ | ✅ |
+| Rounding to whole numbers, remainders | ✅ | ✅ |
+| Flags, exponent range, the tiny numbers of IEEE formats | ✅ | ✅ |
 | π, exp, log, powers, sin and their relatives | next | next |
 | Gamma, zeta, erf, Bessel and Airy functions | later | later |
 | Formatted output, a file format, random numbers | later | later |
@@ -316,6 +359,25 @@ other work. `./bench` measures it on your machine.
 
 </details>
 
+<details>
+<summary>🐍 Calls from Python, compared with gmpy2</summary>
+
+| Bits, build | 53, fast | 1,000, fast | 53, plain | 1,000, plain |
+|---|---|---|---|---|
+| a + b | 🔴 1.54 | 🔴 1.72 | 🟠 1.42 | 🔴 1.63 |
+| a * b | 🟠 1.44 | 🟠 1.39 | 🟠 1.48 | 🟠 1.16 |
+| a / b | 🟠 1.27 | 🟠 1.47 | 🔴 2.07 | 🟠 1.19 |
+| a < b | 🟡 1.03 | 🟡 0.95 | 🟢 0.90 | 🟡 1.02 |
+| from a float | 🟢 0.47 | 🟢 0.48 | 🟢 0.48 | 🟢 0.49 |
+| to the shortest text | 🟢 0.65 | 🔴 2.96 | 🟢 0.69 | 🔴 3.53 |
+| 100,000 doubles from NumPy | 🟢 0.28 |  | 🟢 0.35 |  |
+| 100,000 numbers to NumPy | 🟢 0.27 |  | 🟢 0.29 |  |
+
+A sum of two short numbers takes about 80 nanoseconds. Most of that goes into making an object for
+Python and freeing it again, not into the sum.
+
+</details>
+
 ## 🔬 How it works
 
 ```mermaid
@@ -335,7 +397,8 @@ the rounding for all operations.
 - **Longer products** first compute only their upper half. It is nearly always enough.
 - **Very long products** go through a Fourier transform in floating point. It is still exact, because a
   proof keeps its errors below one half, and then rounding to whole numbers removes them.
-- **Two files hold machine code** for newer x86-64 processors. Everything else is safe Rust.
+- **Two files hold machine code** for newer x86-64 processors, and one
+  [makes objects for Python](crates/plimsoll-py/src/object.rs). Everything else is safe Rust.
 
 [How Plimsoll works](docs/how-it-works.md) goes through all of this, with pictures.
 

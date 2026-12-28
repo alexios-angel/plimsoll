@@ -560,3 +560,80 @@ file = "crates/plimsoll-number/src/text.rs"
 old = '"0".repeat(before.unsigned_abs() as usize)'
 new = '""'
 test = "plimsoll-number --test text"
+
+[[break]]
+why = "a fraction minus a number is the number minus the fraction"
+file = "crates/plimsoll-py/src/arithmetic.rs"
+old = 'number::add_fraction(&Float::clone(y).negated(), x, c)'
+new = 'number::sub_fraction(y, x, c)'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "an array comes back with another shape"
+file = "crates/plimsoll-py/src/arrays.rs"
+old = '    array.call_method1("reshape", (shape,))'
+new = '    let _ = shape; Ok(array)'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a context forgets the flags"
+file = "crates/plimsoll-py/src/context.rs"
+old = '            self.flags.fetch_or(raised, Relaxed);'
+new = ''
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a memory limit looks like a wrong value"
+file = "crates/plimsoll-py/src/errors.rs"
+old = 'LimitReached::new_err(text)'
+new = 'PyValueError::new_err(text)'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "two flags are mixed up"
+file = "crates/plimsoll-py/src/flags.rs"
+old = 'let all = [underflow, overflow,'
+new = 'let all = [overflow, underflow,'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "the quotient of a remainder is always 0"
+file = "crates/plimsoll-py/src/functions.rs"
+old = '        int = other;'
+new = '        int = 0 * other;'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a remainder has the wrong sign"
+file = "crates/plimsoll-py/src/number.rs"
+old = 'rest.is_negative() != y.is_negative()'
+new = 'rest.is_negative() == y.is_negative()'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a result doesn't tell how it was rounded"
+file = "crates/plimsoll-py/src/object.rs"
+old = '    number.direction = fill(&mut number.value)?;'
+new = '    fill(&mut number.value)?;'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "the sign of a large int is lost"
+file = "crates/plimsoll-py/src/read.rs"
+old = '    Ok((x.lt(0)?, digits))'
+new = '    Ok((false, digits))'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "Ctrl-C doesn't stop a long call"
+file = "crates/plimsoll-py/src/work.rs"
+old = '        state.1.is_some()'
+new = '        state.1.is_some() && false'
+test = "pytest tests/test_python.py"
+
+[[break]]
+why = "a negative int comes out positive"
+file = "crates/plimsoll-py/src/write.rs"
+old = '    if *is_negative { size.neg() }'
+new = '    if *is_negative && size.is_none() { size.neg() }'
+test = "pytest tests/test_python.py"

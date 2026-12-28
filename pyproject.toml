@@ -11,7 +11,7 @@ dependencies = []
 dynamic = ["version"]
 
 [dependency-groups]
-dev = ["numpy>=2.3", "pytest>=9", "ruff>=0.17", "ty>=0.0.1"]
+dev = ["mypy>=1.19", "numpy>=2.3", "pytest>=9", "ruff>=0.17", "ty>=0.0.1"]
 
 [build-system]
 requires = ["maturin>=1.10,<2"]
@@ -32,6 +32,11 @@ select = ["ANN", "ARG", "B", "C90", "D1", "E", "F", "I", "PTH", "RUF", "SIM", "U
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ANN", "ARG", "D"]
+
+# Only its `stubtest` is used, which compares the types in _native.pyi with what was compiled.
+[tool.mypy]
+# A function of a number and an array gives an array. The first signature that fits counts.
+disable_error_code = ["overload-overlap"]
 
 [tool.maturin]
 manifest-path = "crates/plimsoll-py/Cargo.toml"

@@ -12,6 +12,7 @@ MPFR's manual describes 349 functions and macros. A script made this list from i
 | [⚓ Not needed here](#-not-needed-here) | 44 |
 
 - **Many C names become one function here.** C needs `add`, `add_ui`, `add_d` and `add_z` for different kinds of numbers. In Rust, all of them become a `Float` without any error, so one `add` is enough.
+- **In Python,** functions are methods of a `Context`, with mpmath's names: `add` is `c.fadd`, `to_text` is `c.nstr`, `sum` is `c.fsum`. What mpmath doesn't have keeps MPFR's name.
 - **A sixth rounding mode, "faithful" (`MPFR_RNDF`), is refused too.** MPFR calls it experimental, and its results aren't fully defined, so nothing could check them.
 - **Random numbers** take their random bits from the caller. MPFR takes them from GMP's generators, so the tests need a copy of one of those to compare the results bit by bit.
 

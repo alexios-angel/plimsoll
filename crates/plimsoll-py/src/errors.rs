@@ -1,6 +1,6 @@
 //! Python's exceptions for Plimsoll's errors.
 
-use plimsoll_base::{Error, Stop};
+use plimsoll_number::{Error, Stop};
 use pyo3::exceptions::{PyException, PyKeyboardInterrupt, PyValueError};
 use pyo3::prelude::*;
 

@@ -16,7 +16,8 @@ clap = { version = "4.6", default-features = false, features = ["error-context",
 plimsoll-base = { path = "crates/plimsoll-base" }
 plimsoll-digits = { path = "crates/plimsoll-digits" }
 plimsoll-number = { path = "crates/plimsoll-number" }
-pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
+# The tables of functions are blocks of methods of their own.
+pyo3 = { version = "0.30.1", features = ["abi3-py311", "multiple-pymethods"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

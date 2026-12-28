@@ -14,4 +14,5 @@ fi
 uv run --locked ruff format --check . compare bench
 uv run --locked ruff check . compare bench
 uv run --locked ty check
+uv run --locked stubtest --mypy-config-file pyproject.toml plimsoll._native
 uv run --locked pytest -q

@@ -18,7 +18,7 @@ USES = {
     "plimsoll-digits": "base",
     "plimsoll-number": "base digits",
     "plimsoll-bench": "base number",
-    "plimsoll-py": "base",
+    "plimsoll-py": "number",
 }
 
 # Files that may contain unsafe code, and why there is no other way.
@@ -30,6 +30,10 @@ UNSAFE: dict[str, str] = {
     "crates/plimsoll-digits/src/square_x86.rs": (
         "asm! for squares, for the same reason. With only rows_x86.rs in machine code, squares of"
         " 1,024 to 65,536 bits take 1.6 times as long as in MPFR"
+    ),
+    "crates/plimsoll-py/src/object.rs": (
+        "makes the Python object before its value. PyO3's own way copies the value into it, and"
+        " sums of 1,000 bits then take 1.8 times as long as in gmpy2"
     ),
 }
 

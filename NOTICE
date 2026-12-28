@@ -20,6 +20,8 @@ These are the files, and where their code comes from:
                                       (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/square_x86.rs
                                       GMP, mpn/x86_64/coreibwl/sqr_basecase.asm (LGPL-3.0-or-later)
+  crates/plimsoll-py/src/{arrays,read,work,write}.rs
+                                      Sorrel, crates/sorrel-py/src (LGPL-3.0-or-later)
   bench                               Sorrel, bench (LGPL-3.0-or-later)
   benchmarks/{inside,calls}.py        Sorrel, benchmarks (LGPL-3.0-or-later)
   tests/break.py                      Ferrule, tests/break.py and tests/repository.py
