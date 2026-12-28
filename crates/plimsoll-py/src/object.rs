@@ -38,15 +38,19 @@ pub fn create<'py>(
     fill: impl FnOnce(&mut Float) -> PyResult<Ordering>,
 ) -> Answer<'py> {
     let py = context.py();
-    // SAFETY: this is the type of the class, and the thread is attached to Python, as `py` proves. The function gives a
-    // new object that belongs to us, or null with an exception, and the last call takes care of both.
+    // Python's garbage collector doesn't get to know the object, which saves time. It looks for objects that keep each
+    // other alive. A number refers only to its context, and that refers to nothing.
+    //
+    // SAFETY: this is the type of the class, PyO3 makes all classes with support for the collector, and the thread is
+    // attached to Python, as `py` proves. The function gives a new object that belongs to us, or null with an exception,
+    // and the last call takes care of both.
     let object = unsafe {
-        let object = ffi::PyType_GenericAlloc(Number::type_object_raw(py), 0);
+        let object = ffi::PyObject_GC_New::<ffi::PyObject>(Number::type_object_raw(py));
         Bound::from_owned_ptr_or_err(py, object)?
     };
     // SAFETY: check_layout has seen that the value lies START bytes behind the start of the object, and that nothing
-    // else has to be filled in. The memory is new, so there is no old value to drop. From here on, the object is
-    // complete, and dropping it is fine even if `fill` fails.
+    // else has to be filled in. The memory is new, so there is no old value to drop. Nothing can fail before the value
+    // is written. From here on, the object is complete, and dropping it is fine even if `fill` fails.
     //
     // Nobody else can look at the object while `number` lives: no other thread is attached to Python before `fill`
     // returns, as it runs no code of Python and doesn't detach.
