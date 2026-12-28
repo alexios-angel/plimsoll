@@ -16,6 +16,8 @@ use std::cmp::Ordering;
 
 /// Quotients and divisors with fewer digits are done digit by digit.
 const RECURSION: usize = 48;
+/// The same if only the upper digits of the products are used.
+const SHORT_RECURSION: usize = 100;
 
 /// Divides by one digit. `quotient` is as long as `a`, and the remainder comes back.
 pub fn divide_by_digit(quotient: &mut [u64], a: &[u64], divisor: &Modulus) -> u64 {
@@ -239,6 +241,80 @@ fn next_digit(rest: &mut [u64], divisor: &[u64], top: TopTwo) -> u64 {
     digit.wrapping_sub(u64::from(is_negative))
 }
 
+/// The quotient of `rest` and `divisor`, as `quotient.len()` digits that may be off by a little more than one unit:
+/// **the true quotient, with its fraction, is larger than `quotient` - 1 and smaller than `quotient` + 2.** This
+/// takes about half as long as an exact division.
+///
+/// For n digits of the quotient, the divisor has n + 1 with the highest bit set, and `rest` has 2 * n + 1. Its upper
+/// n + 1 digits must be below the divisor. Its digits are used up.
+///
+/// The method is Mulders' short division (see [`multiply_high`](crate::multiply_high)). For the digit with index i,
+/// only the highest i + 2 digits of the divisor are used, so products below column n - 1 are left out, where
+/// column k is the one with the weight B^k for B = 2^64. Why the error stays small:
+///
+/// - The digits left out for index i are less than B^(n - 1 - i), and the digit is less than B^(i + 1) with its place.
+///   So each row leaves out less than B^n, and all together less than n * B^n. The divisor is at least B^(n + 1) / 2,
+///   so this is less than 2 * n / B units of the quotient. Call it e.
+/// - Since too little is subtracted, the digits stand for a number of whole units up to e too large, and the rest is
+///   less than one unit plus e.
+/// - If the rest is not below the divisor's highest digits, all digits to come are B - 1. The true rest is then
+///   at least the divisor times what those digits stand for, up to e, and at most one unit more.
+///
+/// ```
+/// use plimsoll_base::Limits;
+/// let mut quotient = [0];
+/// plimsoll_digits::quotient_high(&mut quotient, &mut [0, 0, 3 << 61], &[0, 1 << 63], &Limits::none()).unwrap();
+/// assert_eq!(quotient, [3 << 62]);
+/// ```
+pub fn quotient_high(
+    quotient: &mut [u64],
+    rest: &mut [u64],
+    divisor: &[u64],
+    limits: &Limits,
+) -> Result<()> {
+    let n = quotient.len();
+    let top = TopTwo::new(divisor[n], divisor[n - 1]);
+    quotient_part(quotient, rest, divisor, top, limits)
+}
+
+fn quotient_part(
+    quotient: &mut [u64],
+    rest: &mut [u64],
+    divisor: &[u64],
+    top: TopTwo,
+    limits: &Limits,
+) -> Result<()> {
+    let n = quotient.len();
+    if n < SHORT_RECURSION {
+        quotient_by_digits(quotient, rest, divisor, top);
+        return Ok(());
+    }
+    if compare(&rest[n..], divisor) != Ordering::Less {
+        quotient.fill(u64::MAX);
+        return Ok(());
+    }
+    limits.check()?;
+    let half = n / 2;
+    let (low, high) = quotient.split_at_mut(half);
+    divide_half(high, &mut rest[half..], (divisor, half), top, limits)?;
+    let skip = n - half;
+    quotient_part(low, &mut rest[skip..=n + half], &divisor[skip..], top, limits)
+}
+
+fn quotient_by_digits(quotient: &mut [u64], rest: &mut [u64], divisor: &[u64], top: TopTwo) {
+    let n = quotient.len();
+    let rest = &mut rest[n - 1..];
+    for i in (0..n).rev() {
+        let (part, divisor) = (&mut rest[..i + 3], &divisor[n - 1 - i..]);
+        let highest = u128::from(part[i + 2]) << 64 | u128::from(part[i + 1]);
+        if highest >= top.value && compare(&part[1..], divisor) != Ordering::Less {
+            quotient[..=i].fill(u64::MAX);
+            return;
+        }
+        quotient[i] = next_digit(part, divisor, top);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +371,48 @@ mod tests {
                 check_near_multiple(&random.digits(n, kind / 3), &random.digits(n, kind % 3));
             }
         }
+    }
+
+    #[test]
+    fn short_quotients_stay_within_their_bound() {
+        let mut random = Random::new(4);
+        let mut largest = 0;
+        for i in 0..6_000 {
+            let n = 1 + i % 30 + if i % 40 == 0 { 170 } else { 0 };
+            let mut d = random.digits(n + 1, i % 3);
+            d[n] |= 1 << 63;
+            // A multiple of the divisor, or nearly one, or anything smaller than its upper digits.
+            let mut a = vec![0; 2 * n + 1];
+            let mut q = random.digits(n, i / 3 % 3);
+            if i % 4 < 2 {
+                multiply(&mut a, &q, &d, &Limits::none()).unwrap();
+                if i % 4 == 0 {
+                    subtract_from(&mut a, &[1]);
+                }
+            } else {
+                a = random.digits(2 * n + 1, i / 9 % 3);
+            }
+            if compare(&a[n..], &d) != Ordering::Less {
+                // The largest number that is allowed.
+                a[n..].copy_from_slice(&d);
+                subtract_one(&mut a);
+            }
+            quotient_high(&mut q, &mut a.clone(), &d, &Limits::none()).unwrap();
+            let (mut exact, mut rest) = (vec![0; n + 1], vec![0; 2 * n + 2]);
+            divide(&mut exact, &mut rest, trim_to(&a, n + 1), &d, &Limits::none()).unwrap();
+            // The exact quotient, rounded down, is from one less to one more.
+            let exact = exact.iter().rev().fold(0i128, |sum, &x| sum << 64 | i128::from(x));
+            let given = q.iter().rev().fold(0i128, |sum, &x| sum << 64 | i128::from(x));
+            let error = exact.wrapping_sub(given);
+            assert!((-1..=1).contains(&error), "{n} digits: {error}");
+            largest = largest.max(error.abs());
+        }
+        assert_eq!(largest, 1);
+    }
+
+    /// Without zeros at the top, but with at least `count` digits.
+    fn trim_to(a: &[u64], count: usize) -> &[u64] {
+        &a[..trim(a).len().max(count)]
     }
 
     #[test]

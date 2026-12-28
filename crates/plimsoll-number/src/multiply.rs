@@ -354,14 +354,14 @@ fn special_kind(a: &Float, b: &Float) -> Float {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::context::Round;
     use plimsoll_base::Random;
 
     /// A number of `count` digits, most of which are often all 0 or all 1. The product of two of those is very
     /// close to a number of the same precision, or to halfway between two.
-    fn number(random: &mut Random, count: usize) -> Float {
+    pub(crate) fn number(random: &mut Random, count: usize) -> Float {
         let mut digits = match random.below(4) {
             0 => random.digits(count, 0),
             1 => vec![u64::MAX; count],

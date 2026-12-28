@@ -25,7 +25,7 @@ pub use basic::{
 };
 #[cfg(not(all(target_arch = "x86_64", target_feature = "adx", target_feature = "bmi2")))]
 pub use basic::{add_multiple, subtract_multiple};
-pub use divide::divide;
+pub use divide::{divide, quotient_high};
 pub use fixed::{
     divide_fixed, divide_pair, quotient_below, root_below, root_fixed, subtract_fixed,
 };
