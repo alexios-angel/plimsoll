@@ -1,22 +1,22 @@
 # The functions of MPFR 4.2.2
 
-MPFR's manual describes 349 functions and macros. A script made this list from it, and it fails when one is left over. In C, all names start with `mpfr_`.
+MPFR's manual describes 349 functions and macros. This list contains all of them, with their state in Plimsoll. In C, all names start with `mpfr_`.
 
-| Where they stand | Functions |
+| State | Functions |
 |---|---|
-| [✅ They work in Rust](#-they-work-in-rust) | 188 |
-| [⛵ Next: constants and elementary functions](#-next-constants-and-elementary-functions) | 70 |
-| [🌊 Then: special functions](#-then-special-functions) | 20 |
-| [🧭 After that: output, files and random numbers](#-after-that-output-files-and-random-numbers) | 21 |
-| [🐚 Perhaps one day](#-perhaps-one-day) | 6 |
-| [⚓ Not needed here](#-not-needed-here) | 44 |
+| [Working](#working) | 188 |
+| [Next: constants and elementary functions](#next-constants-and-elementary-functions) | 70 |
+| [Planned: special functions](#planned-special-functions) | 20 |
+| [Planned: output, files and random numbers](#planned-output-files-and-random-numbers) | 21 |
+| [Undecided](#undecided) | 6 |
+| [Not needed](#not-needed) | 44 |
 
-- **Many C names become one function here.** C needs `add`, `add_ui`, `add_d` and `add_z` for different kinds of numbers. In Rust, all of them become a `Float` without any error, so one `add` is enough.
+- **Many C functions become one function in Rust.** C needs `add`, `add_ui`, `add_d` and `add_z` for different kinds of numbers. In Rust, all of them become a `Float` without any error, so one `add` is enough.
 - **In Python,** functions are methods of a `Context`, with mpmath's names: `add` is `c.fadd`, `to_text` is `c.nstr`, `sum` is `c.fsum`. What mpmath doesn't have keeps MPFR's name.
 - **A sixth rounding mode, "faithful" (`MPFR_RNDF`), is refused too.** MPFR calls it experimental, and its results aren't fully defined, so nothing could check them.
 - **Random numbers** take their random bits from the caller. MPFR takes them from GMP's generators, so the tests need a copy of one of those to compare the results bit by bit.
 
-## ✅ They work in Rust
+## Working
 
 | Group | Used for | In Plimsoll | In MPFR |
 |---|---|---|---|
@@ -32,7 +32,7 @@ MPFR's manual describes 349 functions and macros. A script made this list from i
 | Whole and fractional part, remainders (19) | rounding to whole numbers, periodic arguments | `to_whole` rounds once, `to_whole_first` like `rint_floor` and its relatives, `is_whole`, `fraction_of`, `split`, `fmod`, `fmod_quotient`, `remainder`, `remainder_quotient` | `ceil` `floor` `fmod` `fmod_ui` `fmodquo` `frac` `integer_p` `modf` `remainder` `remquo` `rint` `rint_ceil` `rint_floor` `rint_round` `rint_roundeven` `rint_trunc` `round` `roundeven` `trunc` |
 | Flags, exponent range, subnormals (34) | noticing overflow and the like; imitating IEEE formats | `c.flags`, `c.exponents`, `ExponentRange::WIDEST`, `check_range`, `subnormalize` | `check_range` `clear_divby0` `clear_erangeflag` `clear_flags` `clear_inexflag` `clear_nanflag` `clear_overflow` `clear_underflow` `divby0_p` `erangeflag_p` `flags_clear` `flags_restore` `flags_save` `flags_set` `flags_test` `get_emax` `get_emax_max` `get_emax_min` `get_emin` `get_emin_max` `get_emin_min` `inexflag_p` `nanflag_p` `overflow_p` `set_divby0` `set_emax` `set_emin` `set_erangeflag` `set_inexflag` `set_nanflag` `set_overflow` `set_underflow` `subnormalize` `underflow_p` |
 
-## ⛵ Next: constants and elementary functions
+## Next: constants and elementary functions
 
 | Group | Used for | Functions |
 |---|---|---|
@@ -45,7 +45,7 @@ MPFR's manual describes 349 functions and macros. A script made this list from i
 | Arithmetic-geometric mean (1) | elliptic integrals, fast logarithms | `agm` |
 | Can this be rounded? (2) | for people who write their own functions | `can_round` `print_rnd_mode` |
 
-## 🌊 Then: special functions
+## Planned: special functions
 
 | Group | Used for | Functions |
 |---|---|---|
@@ -54,7 +54,7 @@ MPFR's manual describes 349 functions and macros. A script made this list from i
 | Error functions (2) | the normal distribution | `erf` `erfc` |
 | Bessel and Airy (7) | waves in drums, pipes and optics | `ai` `j0` `j1` `jn` `y0` `y1` `yn` |
 
-## 🧭 After that: output, files and random numbers
+## Planned: output, files and random numbers
 
 | Group | Used for | Functions |
 |---|---|---|
@@ -63,13 +63,13 @@ MPFR's manual describes 349 functions and macros. A script made this list from i
 | Random numbers (5) | uniform, normal and exponential | `erandom` `grandom` `nrandom` `urandom` `urandomb` |
 | Halfway cases away from zero (1) | a sixth rounding, wrapped around any function | `round_nearest_away` |
 
-## 🐚 Perhaps one day
+## Undecided
 
 | Group | Used for | Functions |
 |---|---|---|
 | float128 and IEEE decimal formats (6) | stable Rust has no such types yet; text and fractions do the job | `get_decimal128` `get_decimal64` `get_float128` `set_decimal128` `set_decimal64` `set_float128` |
 
-## ⚓ Not needed here
+## Not needed
 
 | Group | Used for | Functions |
 |---|---|---|

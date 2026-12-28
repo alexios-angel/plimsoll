@@ -1,7 +1,7 @@
 # How Plimsoll works
 
-This is a walk below deck, from a single number to products of a billion bits. Each part ends with the
-file to open next, and every proof that is only sketched here stands in full in that file.
+This document explains how Plimsoll works inside, from a single number to products of a billion bits. Each
+section ends with the source files to read next. They contain the full proofs of what is only sketched here.
 
 - [The crates](#the-crates)
 - [A number](#a-number)
@@ -12,7 +12,7 @@ file to open next, and every proof that is only sketched here stands in full in 
 - [Quotients and roots](#quotients-and-roots)
 - [Sums of lists](#sums-of-lists)
 - [Text](#text)
-- [Machine code, where Rust has no words](#machine-code-where-rust-has-no-words)
+- [Assembly loops](#assembly-loops)
 - [How it is tested](#how-it-is-tested)
 - [Where the ideas come from](#where-the-ideas-come-from)
 
@@ -27,11 +27,11 @@ flowchart TD
     base["<b>plimsoll-base</b><br>errors, and limits for long calls"]
 ```
 
-Arrows only go down. `plimsoll-digits` computes with long whole numbers, and has never heard of exponents
-or rounding. `plimsoll-number` rounds, and leaves the fast loops to the crate below.
+Dependencies only go down. `plimsoll-digits` computes with long whole numbers, and knows nothing about exponents
+or rounding. `plimsoll-number` does the rounding, and leaves the fast loops to the crate below.
 
-📂 [`tests/test_crates.py`](../tests/test_crates.py) fails on any other arrow, and on a crate that would
-bring in C.
+**Source:** [`tests/test_crates.py`](../tests/test_crates.py), which fails on any other dependency, and on a crate that
+builds or links C.
 
 ## A number
 
@@ -48,14 +48,14 @@ A number is ±0.1… · 2^exponent, with as many bits after the point as its pre
 - **Digits** have 64 bits on every platform, and the lowest one comes first. The highest bit is always
   set, and bits below the precision are 0.
 - **Up to 256 bits fit into the number itself,** so nothing has to be allocated.
-- **NaN, ±infinity and ±0** are kinds of their own. Nobody has to look at digits to tell them apart.
-- **A number doesn't know how it was rounded.** The operation says that, once.
+- **NaN, ±infinity and ±0** are kinds of their own, so they are recognised without looking at any digits.
+- **A number doesn't know how it was rounded.** Only the operation reports that.
 
-📂 [`float.rs`](../crates/plimsoll-number/src/float.rs)
+**Source:** [`float.rs`](../crates/plimsoll-number/src/float.rs)
 
 ## A context instead of global state
 
-MPFR keeps its settings in global variables. Plimsoll has none, and a test looks for them.
+MPFR keeps its settings in global variables. Plimsoll has none, and a test makes sure of that.
 
 | In MPFR, for the whole program or a thread | In Plimsoll |
 |---|---|
@@ -64,50 +64,50 @@ MPFR keeps its settings in global variables. Plimsoll has none, and a test looks
 | the flags | `c.flags`. An operation only ever raises them, and you clear them |
 | memory that is used again | inside the context |
 
-Two threads take two contexts, and that is all there is to it.
+Two threads use two contexts.
 
-📂 [`context.rs`](../crates/plimsoll-number/src/context.rs)
+**Source:** [`context.rs`](../crates/plimsoll-number/src/context.rs)
 
 ## When is a result certain?
 
-Most results have more digits than fit, or never end. So Plimsoll computes a few digits too many, and
-knows how wrong they can be. Think of the numbers with your precision as marks on a ruler, here for
+Most results have more digits than fit, or infinitely many. So Plimsoll computes a few digits more than needed,
+together with a bound for their error. The numbers of the wanted precision are like marks on a ruler, here for
 rounding to the nearest one:
 
 ```text
     a number              the middle            the next number
  ──────┼──────────────────────┼──────────────────────┼──────
-           ├──●──┤                                              certain: it goes to the left
-                           ├──●──┤                              not certain: more digits, please
+           ├──●──┤                                              certain: it is rounded to the left
+                           ├──●──┤                              not certain: more digits are needed
 ```
 
-The ● was computed, and the true result lies somewhere between the two ends beside it. If neither a
-number nor a middle lies in there, all of it rounds to the same side, in the same direction. If one
-does, more digits are needed, or all of them.
+The ● was computed, and the exact result lies somewhere between the two ends beside it. If neither a number
+nor a middle lies in that interval, all of it is rounded to the same side, in the same direction. Otherwise,
+more digits are needed, or the exact result.
 
 - **The test is cheap.** It looks at the bits after the last one that is kept, and asks whether they are
   nearly all 0 or nearly all 1.
-- **It is rarely uncertain.** With 64 bits to spare, bad luck strikes about once in 2⁶⁰ random questions.
+- **It rarely fails.** With 64 extra bits, more digits are needed for about one in 2⁶⁰ random questions.
 - **Exact results are never certain,** because the interval around a number contains that number. So
-  there is always a second way that recognises them. For a quotient, the remainder tells.
+  there is always a second way that recognises them. For a quotient, that is the remainder.
 - **The end of the exponent range comes last,** as in MPFR: a result is rounded as if every exponent
   were allowed, and only then is its exponent looked at.
 
 Functions such as `exp` will go through the same question. Their approximations carry their error with
 them: multiplying or dividing two of them updates it, by rules that are proven once.
 
-📂 [`round.rs`](../crates/plimsoll-number/src/round.rs) has the test,
+**Source:** [`round.rs`](../crates/plimsoll-number/src/round.rs) has the test,
 [`approximation.rs`](../crates/plimsoll-number/src/approximation.rs) the numbers that know their error.
 
 ## Products, from short to long
 
 | Length of both numbers | What happens |
 |---|---|
-| up to 256 bits | straight code for 1, 2, 3 and 4 digits |
+| up to 256 bits | straight-line code for 1, 2, 3 and 4 digits |
 | up to 1,088 bits | the columns of the upper half, one after the other. The compiler knows each length, so no loop is left |
-| up to about 8,000 bits | row by row as in school, but only the upper half |
-| the same in the plain build, from about 2,800 bits on | the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
-| longer | a Fourier transform, from about 11,000 bits on in the plain build |
+| up to about 8,000 bits | the schoolbook method, but only the upper half |
+| the same in the general build, from about 2,800 bits on | the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
+| longer | a Fourier transform, from about 11,000 bits on in the general build |
 
 **Why only the upper half?** The product of two numbers of n digits has 2n of them, and the lower n are
 going to be rounded away. Leaving them out saves nearly half of the work. What is missing then is less
@@ -116,15 +116,15 @@ product is computed after all.
 
 Where one method takes over from the next is measured, for both builds.
 
-📂 [`columns.rs`](../crates/plimsoll-digits/src/columns.rs),
+**Source:** [`columns.rs`](../crates/plimsoll-digits/src/columns.rs),
 [`multiply.rs`](../crates/plimsoll-digits/src/multiply.rs),
 [`high.rs`](../crates/plimsoll-digits/src/high.rs), and
 [`switch.rs`](../crates/plimsoll-digits/src/switch.rs) for the lengths
 
 ## Floating point, and still exact
 
-How do you multiply 12 by 34 with a machine that is always a little off? Cut both into pieces, (1, 2) and
-(3, 4), and multiply them like polynomials. That gives three pieces:
+Take 12 · 34 as an example, on a machine whose results are always slightly off. Cut both numbers into pieces,
+(1, 2) and (3, 4), and multiply them like polynomials. That gives three pieces:
 
 ```text
 1·3             =  3      the machine says  2.9999998
@@ -132,8 +132,8 @@ How do you multiply 12 by 34 with a machine that is always a little off? Cut bot
 2·4             =  8                        7.9999999
 ```
 
-They are whole numbers, so rounding makes them right again: 3, 10 and 8. Now put them together with
-their carries: 300 + 100 + 8 = 408. ✅
+The exact values are whole numbers, so rounding recovers them: 3, 10 and 8. Putting them together with their
+carries gives 300 + 100 + 8 = 408.
 
 A fast Fourier transform finds all pieces of a very long product at once. It works as long as every piece
 is wrong by less than 1/2, and that is what
@@ -158,26 +158,26 @@ this stays below 1/2:
 A test compares the bound with real errors, for pieces that are as large as they can be. The worst one
 reached less than a hundredth of it.
 
-Two more tricks make it fast:
+Two more ideas make it fast:
 
 - **Two pieces share one complex number.** The transform works with complex numbers, and the pieces are
   real. Computing modulo xⁿ - i puts one half of them into the imaginary parts, so nothing is wasted.
 - **No loop names a vector instruction.** Each one does a single simple thing to whole arrays, and the
   compiler does the rest. So the same safe code runs on every processor.
 
-📂 [`convolution.rs`](../crates/plimsoll-digits/src/convolution.rs),
+**Source:** [`convolution.rs`](../crates/plimsoll-digits/src/convolution.rs),
 [`transform.rs`](../crates/plimsoll-digits/src/transform.rs)
 
 ## Quotients and roots
 
-- **Up to 256 bits,** the first guess for a digit comes from ordinary doubles. Whole numbers check it and
-  put it right, so every machine gets the same digits.
+- **Up to 256 bits,** the first estimate of a digit comes from ordinary doubles. It is checked and corrected with
+  whole numbers, so every machine gets the same digits.
 - **Longer ones** are computed with one digit more than needed, and are wrong by a few units of that
   digit. If that isn't enough, an exact division or root with its remainder decides.
 - **Long ones** go through products, by Newton's method: from an approximation of 1/b, one step makes
   another with twice as many right digits.
 
-📂 [`divide.rs`](../crates/plimsoll-digits/src/divide.rs),
+**Source:** [`divide.rs`](../crates/plimsoll-digits/src/divide.rs),
 [`root.rs`](../crates/plimsoll-digits/src/root.rs), and for the short ones
 [`fixed.rs`](../crates/plimsoll-digits/src/fixed.rs)
 
@@ -189,48 +189,47 @@ Each digit is cut into two halves of 32 bits, and each half is added to a counte
 room for 2³² numbers, so no carry is needed before the very end, and the order doesn't matter. If the
 exponents are too far apart for that, the numbers are sorted, and only as many are added as can matter.
 
-📂 [`sum.rs`](../crates/plimsoll-number/src/sum.rs)
+**Source:** [`sum.rs`](../crates/plimsoll-number/src/sum.rs)
 
 ## Text
 
-To write 0.1875 in decimal, multiply it by 10 again and again. The digits fall out in front of the point:
-1.875, then 8.75, 7.5 and 5.0. Nothing has to be divided. Long numbers are cut in two again and again, so
-that fast products can do most of the work. Reading text goes the other way.
+To write 0.1875 in decimal, multiply it by 10 repeatedly. The digits appear in front of the point: 1.875, then
+8.75, 7.5 and 5.0. No division is needed. Long numbers are cut in two recursively, so that fast products do
+most of the work. Reading text goes the other way.
 
-Both round correctly, with the same question as everything else. `to_text` with `None` for the number of
+Both round correctly, with the same test as everything else. `to_text` with `None` for the number of
 digits gives enough of them to get the same number back.
 
-📂 [`radix.rs`](../crates/plimsoll-digits/src/radix.rs),
+**Source:** [`radix.rs`](../crates/plimsoll-digits/src/radix.rs),
 [`text.rs`](../crates/plimsoll-number/src/text.rs)
 
-## Machine code, where Rust has no words
+## Assembly loops
 
-Since 2014, x86-64 processors have two separate chains of carries, so they can add two rows of digits at
-the same time. Neither Rust nor C can say that. Two files do, with loops from GMP, and all other code is
-safe:
+x86-64 processors made since about 2014 have two separate carry chains, so they can add two rows of digits at the
+same time. Neither Rust nor C can express that. Two files do it with assembly loops from GMP:
 
 | File | What it does | Without it |
 |---|---|---|
 | [`rows_x86.rs`](../crates/plimsoll-digits/src/rows_x86.rs) | adds a multiple of a list to another list | products of 4,096 bits take twice as long as in MPFR |
 | [`square_x86.rs`](../crates/plimsoll-digits/src/square_x86.rs) | squares a list | squares of 1,024 to 65,536 bits take 1.6 times as long |
 
-The compiler takes them if you build for such a processor, with `-C target-cpu=native` for example.
-Otherwise the safe loops run. They give the same digits, and a test compares the two.
+The compiler includes them when it builds for such a processor, with `-C target-cpu=native` for example. Otherwise
+the safe loops run. Both give the same digits, and a test compares them.
 
 ## How it is tested
 
 | Test | What it compares with |
 |---|---|
-| [`small.rs`](../crates/plimsoll-number/tests/small.rs) | exact fractions: all pairs of numbers of up to 6 bits over a few exponents, and their relatives, in all roundings. 24,518,004 results |
+| [`small.rs`](../crates/plimsoll-number/tests/small.rs) | exact fractions: all pairs of numbers of up to 6 bits over a few exponents, with triples, remainders and conversions, in all rounding modes: 61 million results |
 | [`ways.rs`](../crates/plimsoll-number/tests/ways.rs) | a second way to the same result, for long random numbers |
 | [`extreme.rs`](../crates/plimsoll-number/tests/extreme.rs) | the same at both ends of the widest exponent range |
-| [`found.rs`](../crates/plimsoll-number/tests/found.rs) | every question that was once answered wrongly |
-| tests inside `plimsoll-digits` | multiplying and dividing digit by digit as in school, and error bounds against real errors |
-| [`./compare`](../compare) | MPFR 4.2.2: 1,000,000 random questions, a third of them nasty |
-| [`tests/break.py`](../tests/break.py) | nothing: it breaks the code in dozens of places, and each time a test has to fail |
+| [`found.rs`](../crates/plimsoll-number/tests/found.rs) | every question that was once answered incorrectly |
+| tests inside `plimsoll-digits` | the schoolbook methods for products and quotients, and real errors for the error bounds |
+| [`./compare`](../compare) | MPFR 4.2.2: 1,000,000 random questions, a third of them constructed to be hard |
+| [`tests/break.py`](../tests/break.py) | nothing: it plants more than 100 mistakes in the code, one at a time, and a test has to fail each time |
 
-When a difference turns up, `./compare` makes the question as small as it can. Then somebody has to find
-out who is right, with more digits and a second method.
+When a difference turns up, `./compare` reduces the question to a small one. More digits and a second method then
+show which of the two libraries is right.
 
 ## Where the ideas come from
 
