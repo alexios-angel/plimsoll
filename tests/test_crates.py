@@ -8,6 +8,7 @@ LLVM-exception).
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -110,6 +111,23 @@ def test_every_crate_forbids_unsafe_code():
         name = f"crates/{manifest.parent.name}/"
         if not any(path.startswith(name) for path in UNSAFE):
             assert "[lints]\nworkspace = true" in manifest.read_text(), name
+
+
+def test_every_file_with_code_has_a_planted_mistake():
+    """tests/break.py makes them, and sees whether a test notices."""
+    listed = tomllib.loads((ROOT / "tests/breaks.toml").read_text())["break"]
+    with_code = {
+        str(path.relative_to(ROOT))
+        for path in ROOT.glob("crates/*/src/**/*.rs")
+        if re.search(r"^[^/\n]*\bfn \w", path.read_text(), re.MULTILINE)
+    }
+    assert with_code
+    assert with_code <= {place["file"] for place in listed}
+
+
+def test_every_planted_mistake_still_fits():
+    for place in tomllib.loads((ROOT / "tests/breaks.toml").read_text())["break"]:
+        assert (ROOT / place["file"]).read_text().count(place["old"]) == 1, place["why"]
 
 
 # What a call may change is in its arguments. A table that never changes is no state.
