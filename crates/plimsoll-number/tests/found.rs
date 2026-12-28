@@ -114,3 +114,26 @@ fn a_subnormal_number_can_overflow() {
     let (y, direction) = subnormalize(&x, Ordering::Equal, &mut c).unwrap();
     assert_eq!((y.exponent(), y.min_precision(), direction), (Some(50), 101, Ordering::Less));
 }
+
+/// Zero times infinity has no value, wherever the product occurs.
+#[test]
+fn zero_times_infinity_is_nan() {
+    let mut c = Context::new(53).unwrap();
+    let one = Float::from(1);
+    for (is_negative, other) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (zero, infinity) = (Float::zero(is_negative), Float::infinity(other));
+        for (a, b) in [(&zero, &infinity), (&infinity, &zero)] {
+            let results = [
+                mul(a, b, &mut c),
+                fma(a, b, &one, &mut c),
+                fms(a, b, &one, &mut c),
+                fmma(a, b, &one, &one, &mut c),
+                fmms(&one, &one, a, b, &mut c),
+                dot(std::slice::from_ref(a), std::slice::from_ref(b), &mut c),
+            ];
+            for (i, result) in results.into_iter().enumerate() {
+                assert!(result.unwrap().0.is_nan(), "{i}: {a:?} * {b:?}");
+            }
+        }
+    }
+}

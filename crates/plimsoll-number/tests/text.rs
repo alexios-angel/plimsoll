@@ -175,6 +175,16 @@ fn odd_texts() {
 }
 
 /// From base 24 on, `nan` is a number like any other, and so is `inf`.
+/// NaN can carry a sign, which means nothing.
+#[test]
+fn nan_is_written_without_a_sign() {
+    let mut c = Context::new(53).unwrap();
+    let x = Float::nan().negated();
+    assert!(x.is_negative());
+    assert_eq!(to_text(&x, 10, None, &mut c).unwrap().0.to_string(), "nan");
+    assert_eq!(to_shortest_text(&x, 10, &c).unwrap().to_string(), "nan");
+}
+
 #[test]
 fn words_are_not_taken_for_digits() {
     let mut c = Context::new(53).unwrap();

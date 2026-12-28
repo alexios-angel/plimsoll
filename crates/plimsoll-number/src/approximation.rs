@@ -273,6 +273,19 @@ mod tests {
     use crate::{mul, sub};
     use plimsoll_base::Random;
 
+    /// The product of both errors is only below one unit if each is below half of the digits.
+    #[test]
+    fn nothing_is_known_about_a_product_of_large_errors() {
+        assert_eq!(joint_error(0, 0, 1), 0);
+        for (count, limit) in [(1, 1 << 31), (2, 1 << 63)] {
+            assert_eq!(joint_error(limit - 1, 1, count), limit + 1);
+            assert_eq!(joint_error(limit, 0, count), UNKNOWN);
+            assert_eq!(joint_error(0, limit, count), UNKNOWN);
+        }
+        assert_eq!(joint_error(1 << 63, 1, 3), (1 << 63) + 2);
+        assert_eq!(joint_error(UNKNOWN, 0, 3), UNKNOWN);
+    }
+
     /// The size of an approximation as a number, and of one unit of its last digit.
     fn size_and_unit(x: &Approximation) -> (Float, Float) {
         let Part { exponent, digits, .. } = x.part();
