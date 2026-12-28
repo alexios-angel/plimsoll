@@ -130,11 +130,23 @@ fn is_hard_for(question: &Question, precision: u64) -> bool {
 
 /// Whether eight more decimal digits are all 0, or 5 and then only 0.
 fn is_hard_text(question: &Question) -> bool {
-    let [base, count] = question.integers;
-    let mut asked = Question { integers: [base, count + 8], ..question.clone() };
+    let [_, count] = question.integers;
+    let mut asked = Question { integers: [10, count + 8], ..question.clone() };
     asked.rounding = Round::Nearest;
     let digits = asked.answer().text;
-    base != 10 || count == 0 || digits.ends_with("00000000") || digits.ends_with("50000000")
+    digits.ends_with("00000000") || digits.ends_with("50000000")
+}
+
+/// Only decimal texts of a given length can be judged from their digits, so this counts nothing else.
+#[test]
+fn hard_texts_are_hard() {
+    let mut random = Random::new(1);
+    let made = (0..9000).map(|_| hard::make(&mut random, place("get_str")));
+    let made = made.filter(|made| made.is_hard && made.question.integers[0] == 10);
+    let made: Vec<_> = made.map(|made| made.question).filter(|x| x.integers[1] > 0).collect();
+    let close = made.iter().filter(|question| is_hard_text(question)).count();
+    println!("{close} of {} are hard", made.len());
+    assert!(made.len() > 500 && close * 10 > made.len() * 8, "{close} of {}", made.len());
 }
 
 /// Whether two numbers are equal, or the longer one differs from the shorter one only behind its last bit.
@@ -154,9 +166,9 @@ fn hard_questions_are_hard() {
         let measure = match (what.area, what.name) {
             (_, "get_d" | "get_d_2exp") => |question: &Question| is_hard_for(question, 53),
             (_, "get_flt") => |question: &Question| is_hard_for(question, 24),
-            (_, "get_str") => is_hard_text,
             (_, "cmp" | "less_p" | "min" | "nexttoward") => is_hard_pair,
-            // These have no result that is rounded, or are hard in another way.
+            // A test above looks at texts. The others have no result that is rounded, or are hard in another way.
+            (_, "get_str") => continue,
             ("compare" | "remainders" | "round to whole numbers" | "text", _) => continue,
             (_, "min_prec" | "check_range" | "subnormalize" | "cmp_q") => continue,
             (_, name) if ["get", "fits", "next"].iter().any(|word| name.starts_with(word)) => {
