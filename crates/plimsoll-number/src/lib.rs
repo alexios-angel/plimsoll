@@ -44,3 +44,8 @@ pub use round::{check_range, subnormalize};
 pub use sum::{dot, sum};
 pub use text::{Text, digits_needed, from_text, from_text_start, to_shortest_text, to_text};
 pub use whole::{Whole, fraction_of, is_whole, split, to_whole, to_whole_first, to_whole_to};
+
+/// The examples in the README run as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;

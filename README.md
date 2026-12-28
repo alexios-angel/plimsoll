@@ -1,14 +1,360 @@
-# Plimsoll
+<p align="center">
+  <img src="docs/banner.svg" width="100%" alt="PLIMSOLL, painted on the hull of a ship. The sea reaches exactly up to its Plimsoll mark, a ring with a line through it. The marks for the load are numbers of bits.">
+</p>
 
-Binary floating-point numbers of any precision, in pure Rust, with Python bindings. Every result is
-correctly rounded, as in [GNU MPFR](https://www.mpfr.org), which Plimsoll is meant to replace.
+<p align="center">
+  <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Rust-1.91%2B-b7410e?logo=rust" alt="Rust 1.91 or newer">
+  <img src="https://img.shields.io/badge/C%20and%20C%2B%2B-none-2ea043" alt="No C or C++">
+  <img src="https://img.shields.io/badge/1%2C000%2C000%20questions%20for%20MPFR-0%20wrong%20bits-2ea043" alt="1,000,000 questions for MPFR, 0 wrong bits">
+  <a href="COPYING.LESSER"><img src="https://img.shields.io/badge/licence-LGPL--3.0--or--later-555" alt="LGPL-3.0-or-later"></a>
+</p>
+
+**Plimsoll computes with numbers as long as you like, and gets every last bit right.** 😎 It is
+[GNU MPFR](https://www.mpfr.org), the library behind Julia's `BigFloat`, SageMath's real numbers and
+the constants in GCC, written again in pure Rust.
 
 The Plimsoll line on a ship's hull shows exactly how deep it may float.
 
-It is being built. Arithmetic, comparisons and conversions work in Rust; Python and the elementary
-functions are still missing.
+- **As many digits as you want.** One bit, 53 like everybody else, or a hundred million.
+- **The best answer there is.** Each result is what perfect arithmetic would give, rounded once.
+- **It owns up.** Every result says whether it is exact, a hair too low or a hair too high.
+- **No hidden settings.** Precision, rounding and flags sit in one value that you hold, so two threads
+  can't get in each other's way.
 
-## Work on it
+| You are | Start here |
+|---|---|
+| 🌱 new to all this | [The answer is 5. Your computer says 100](#-the-answer-is-5-your-computer-says-100) |
+| 🧪 here to play | [Try it](#-try-it) |
+| 🧭 coming from MPFR | [The same thing in Rust](#-coming-from-mpfr) |
+| 🏁 wondering about speed | [How fast is it?](#-how-fast-is-it) |
+| 🔬 here for the insides | [How Plimsoll works](docs/how-it-works.md) |
+| 🔧 going to change it | [Work on it](#-work-on-it) |
+
+<details>
+<summary>📖 <b>New words?</b> Bit, precision, double, correct rounding and others, in plain words</summary>
+
+| Word | What it is |
+|---|---|
+| bit | a digit that is 0 or 1. Ten of them are worth about three decimal digits |
+| floating point | digits plus a place for the point, like 1.5 · 10³, only with bits. The point *floats*, so tiny and huge numbers get equally many digits |
+| precision | how many bits a number keeps |
+| double, `f64` | the everyday number of nearly every language. It has 53 bits |
+| rounding | taking a neighbour when the true result has too many digits |
+| correctly rounded | the result is the very neighbour that perfect arithmetic would pick. There is no better one |
+| direction, *ternary value* | whether a result is below, equal to or above the true one |
+| [MPFR](https://www.mpfr.org), [GMP](https://gmplib.org) | the C libraries that most programs use for long numbers. MPFR stands on GMP |
+
+</details>
+
+> [!NOTE]
+> Plimsoll is young. Arithmetic, roots, comparisons and conversions work in Rust. Functions such as
+> `exp` and `sin` come next, and so does the Python package. [What works](#-what-works) says what is
+> missing, too. Names may still change, and it isn't on crates.io or PyPI yet.
+
+## 🌊 The answer is 5. Your computer says 100
+
+Start with 4 and 4.25. Make the next number from the last two, and do that 98 times:
+
+```python
+x, y = 4, 4.25
+for step in range(98):
+    x, y = y, 108 - (815 - 1500 / x) / y
+print(y)  # 100.0
+```
+
+Paste it into Python, or write it in any other language: it says 100. With a pen, paper and a lot of
+patience, you would see the numbers creep up to 5 instead.
+
+Nothing is broken. An everyday number (a *double*) has room for 53 bits, which is about 16 decimal
+digits, so every step is rounded a little. And this loop is mean: each step makes the old errors 20
+times larger. After a dozen steps, they are all that is left. 💥
+
+So give the numbers more room. Here is the same loop, with as many bits as you like:
+
+```rust
+use plimsoll_number::{Context, Float, Result, Round, div, sub};
+
+fn end_of_the_loop(bits: u64) -> Result<f64> {
+    let mut c = Context::new(bits)?;
+    let (mut x, mut y) = (Float::from(4), Float::from(4.25));
+    for _ in 0..98 {
+        // Each operation also says how it was rounded, which doesn't matter here: _.
+        let (z, _) = div(&Float::from(1500), &x, &mut c)?;
+        let (z, _) = sub(&Float::from(815), &z, &mut c)?;
+        let (z, _) = div(&z, &y, &mut c)?;
+        let (z, _) = sub(&Float::from(108), &z, &mut c)?;
+        (x, y) = (y, z);
+    }
+    Ok(y.to_f64(Round::Nearest))
+}
+
+fn main() -> Result<()> {
+    for bits in [53, 113, 256, 420, 432, 512] {
+        println!("{bits} bits: {}", end_of_the_loop(bits)?);
+    }
+    assert_eq!(end_of_the_loop(53)?, 100.0);
+    assert_eq!(end_of_the_loop(512)?, 5.0);
+    Ok(())
+}
+```
+
+```text
+53 bits: 100
+113 bits: 100
+256 bits: 100
+420 bits: 0.5778369667351099
+432 bits: 5.000596902023632
+512 bits: 5
+```
+
+With 512 bits, the answer is right. 🎉
+
+**Did you spot the trap?** 53, 113 and 256 bits agree with each other, and all three are wrong. Two
+answers that agree prove nothing. So Plimsoll never rounds because something *looks* settled. Each
+approximation inside it carries a limit for its own error, and
+[the proof stands next to the code](docs/how-it-works.md#when-is-a-result-certain).
+
+<details>
+<summary>🤓 Why 20 times, and why it takes about 424 bits</summary>
+
+The loop comes from Jean-Michel Muller. William Kahan takes it apart in section 5 of
+["How Futile are Mindless Assessments of Roundoff in Floating-Point
+Computation?"](https://people.eecs.berkeley.edu/~wkahan/Mindless.pdf) (2006). After n steps, it has
+arrived at
+
+```text
+a · 3ⁿ⁺¹ + b · 5ⁿ⁺¹ + c · 100ⁿ⁺¹
+────────────────────────────────
+ a · 3ⁿ  +  b · 5ⁿ  +  c · 100ⁿ
+```
+
+With 4 and 4.25 at the start, c is 0, and the 5 wins. A rounding error makes c a tiny number instead.
+From then on, its share grows 100 / 5 = 20 times faster than that of the 5. Each step eats
+log₂ 20 ≈ 4.32 bits that way, and 98 steps eat 424.
+
+</details>
+
+## 🧪 Try it
+
+You need [Rust](https://rustup.rs) 1.91 or newer. This makes a program that uses Plimsoll:
+
+```sh
+cargo new deep
+cd deep
+cargo add plimsoll-number --git https://github.com/alexios-angel/plimsoll
+```
+
+Put the program from above into `src/main.rs`, and start it with `cargo run --release`. How many bits
+does it need for 198 steps instead of 98? (About 860 to come close to 5, and 920 to get all digits
+right.)
+
+While this repository is private, cargo needs your GitHub login. With
+`export CARGO_NET_GIT_FETCH_WITH_CLI=true`, it lets git take care of that.
+
+There is more to play with:
+
+```rust
+use plimsoll_number::{Context, Float, Result, Round, div, next_above, sqrt, sum, to_text};
+use std::cmp::Ordering;
+
+fn main() -> Result<()> {
+    let (one, three) = (Float::from(1), Float::from(3));
+    let mut c = Context::new(53)?; // as many bits as a double
+
+    // A third never ends, so it has to be rounded. This one is a hair too low, and says so.
+    let (low, direction) = div(&one, &three, &mut c)?;
+    assert_eq!(low.to_f64(Round::Nearest), 0.3333333333333333);
+    assert_eq!(direction, Ordering::Less);
+
+    // Rounded up, it becomes the next number there is. So the true third lies between the two.
+    c.rounding = Round::Up;
+    let (high, direction) = div(&one, &three, &mut c)?;
+    assert_eq!(high.to_f64(Round::Nearest), 0.33333333333333337);
+    assert_eq!(direction, Ordering::Greater);
+    assert_eq!(high, next_above(&low, &mut c)?);
+
+    // A list is added up as if that were a single step. With doubles, this sum would be 0.
+    let list = [1e100, 1.0, -1e100].map(Float::from);
+    assert_eq!(sum(&list, &mut c)?, (one, Ordering::Equal));
+
+    // The square root of 2, with 301,031 decimal digits. It takes a few hundredths of a second.
+    let mut c = Context::new(1_000_000)?;
+    let (root, _) = sqrt(&Float::from(2), &mut c)?;
+    let (text, _) = to_text(&root, 10, None, &mut c)?;
+    assert!(text.digits.starts_with("141421356237309504880168872420969807856967187537694"));
+    Ok(())
+}
+```
+
+You decide where a result goes when it lies between two numbers. There are five ways:
+
+| `c.rounding` | It goes | 1/3 | -1/3 | In MPFR |
+|---|---|---|---|---|
+| `Nearest` | to the nearest number, in a tie to the even one | 0.3333333333333333 | -0.3333333333333333 | `RNDN` |
+| `Up` | up | 0.33333333333333337 | -0.3333333333333333 | `RNDU` |
+| `Down` | down | 0.3333333333333333 | -0.33333333333333337 | `RNDD` |
+| `Zero` | towards 0 | 0.3333333333333333 | -0.3333333333333333 | `RNDZ` |
+| `Away` | away from 0 | 0.33333333333333337 | -0.33333333333333337 | `RNDA` |
+
+## 🧭 Coming from MPFR
+
+The results are MPFR's, bit for bit, with the same directions and flags. What differs is who owns the
+settings:
+
+| MPFR | Plimsoll |
+|---|---|
+| `mpfr_init2(r, 200)` | `let mut c = Context::new(200)?;` The precision is part of the context, not of the result |
+| `mpfr_add(r, a, b, MPFR_RNDN)` | `let (r, direction) = add(&a, &b, &mut c)?;` |
+| the same in a loop, where `r` keeps its memory | `add_to(&mut r, &a, &b, &mut c)?` |
+| the ternary value: negative, 0 or positive | `Ordering::Less`, `Equal` or `Greater` |
+| `mpfr_add_ui`, `mpfr_add_d` and so on | `add` with `Float::from(3)` or `Float::from(2.5)`, which are exact |
+| `mpfr_inexflag_p()` | `c.flags.inexact` |
+| `mpfr_set_emin`, `mpfr_set_emax` | `c.exponents = ExponentRange::new(-1073, 1024)?;` |
+| `mpfr_set_str(r, "0.1", 10, MPFR_RNDN)` | `from_text("0.1", 10, &mut c)?` |
+| `mpfr_get_str` | `to_text(&x, 10, None, &mut c)?` |
+| thread-safe, if it was built that way | one context for each thread |
+
+- **Errors are a `Result`:** a precision of 0, a text that is no number, a limit that was reached. NaN
+  and overflow are ordinary results. A panic is a bug, whatever the input was.
+- **Long calls can be stopped.** With `c.limits = Limits::none().with_seconds(2.0)?`, a call gives up
+  after about two seconds. `with_interrupt` takes a function that says when to stop.
+- **[All 349 functions of MPFR](docs/functions.md)** are in a list that says which ones are there.
+
+## 🚦 What works
+
+| Area | In Rust | In Python |
+|---|---|---|
+| Sums, products, quotients, squares | ✅ | next |
+| √x, 1/√x and the hypotenuse | ✅ | next |
+| Several steps, rounded once: a × b + c, sums and dot products of lists | ✅ | next |
+| Comparing, and the next number up or down | ✅ | next |
+| From and to doubles, whole numbers and fractions, and text to any base from 2 to 62 | ✅ | next |
+| Rounding to whole numbers, remainders | ✅ | next |
+| Flags, exponent range, the tiny numbers of IEEE formats | ✅ | next |
+| π, exp, log, powers, sin and their relatives | next | next |
+| Gamma, zeta, erf, Bessel and Airy functions | later | later |
+| Formatted output, a file format, random numbers | later | later |
+
+What else is missing:
+
+- **A limit on memory doesn't count everything yet.** The result of a call and some of its notes slip
+  through.
+- **It has only been tested on Linux with x86-64 so far.** Nobody has measured how fast it is on ARM.
+- **Complex numbers and intervals** are for later, if at all.
+
+## 🏁 How fast is it?
+
+Each number is Plimsoll's time divided by MPFR's, so 0.50 means half the time. MPFR 4.2.2 runs with GMP
+6.3.0 and its machine code, built for the same processor. Plimsoll needs
+`RUSTFLAGS="-C target-cpu=native"` for these times: only then may it use all that your processor can do.
+
+🟢 at least 10% faster · 🟡 level · 🟠 up to 1.5 times as long · 🔴 even longer
+
+| Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
+|---|---|---|---|---|---|---|---|
+| a + b | 🟡 1.08 | 🟡 1.09 | 🟢 0.84 | 🟡 1.01 | 🟠 1.11 | 🟡 0.95 | 🟢 0.71 |
+| a − b | 🟢 0.84 | 🟠 1.19 | 🟢 0.78 | 🟠 1.34 | 🟡 1.06 | 🟡 1.00 | 🟠 1.35 |
+| a × b | 🟡 0.99 | 🟠 1.28 | 🟢 0.75 | 🟡 1.08 | 🟡 1.09 | 🟢 0.49 | 🟢 0.30 |
+| a² | 🟠 1.37 | 🟠 1.24 | 🟡 0.98 | 🟡 1.06 | 🟠 1.31 | 🟢 0.70 | 🟢 0.30 |
+| a ÷ b | 🟠 1.33 | 🟡 1.09 | 🟢 0.72 | 🟠 1.40 | 🟡 1.10 | 🟢 0.68 | 🟢 0.31 |
+| √a | 🟡 1.06 | 🟠 1.27 | 🟢 0.40 | 🟠 1.11 | 🟡 1.09 | 🟠 1.11 | 🟢 0.43 |
+| 1/√a | 🟢 0.38 | 🟢 0.48 | 🟢 0.58 | 🟠 1.36 | 🟡 1.04 | 🟢 0.55 | 🟢 0.78 |
+| a × b + c | 🟢 0.77 | 🟡 0.92 | 🟡 1.01 | 🟠 1.42 | 🟠 1.43 | 🟢 0.56 | 🟢 0.42 |
+
+| Bits | 53 | 1,024 | 65,536 | 1,000,000 |
+|---|---|---|---|---|
+| to decimal text | 🟢 0.54 | 🟢 0.40 | 🟢 0.41 | 🟢 0.26 |
+| from decimal text | 🟢 0.63 | 🟢 0.85 | 🟢 0.42 | 🟢 0.49 |
+
+Very long numbers win clearly. Between 1,024 and 4,096 bits, GMP's hand-written loops are hard to beat.
+
+**Take this as a first look.** It is one thread of a laptop (Intel Core Ultra 9 185H) that was busy with
+other work. `./bench` measures it on your machine.
+
+<details>
+<summary>🐢 The same for a cheap or old machine: code for any x86-64 processor, 512 MB of memory</summary>
+
+| Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
+|---|---|---|---|---|---|---|---|
+| a + b | 🟠 1.25 | 🟠 1.13 | 🟢 0.74 | 🟡 0.91 | 🟡 0.92 | 🟢 0.80 | 🟢 0.54 |
+| a − b | 🟡 1.00 | 🟠 1.26 | 🟢 0.67 | 🟢 0.90 | 🟡 0.92 | 🟢 0.85 | 🟠 1.46 |
+| a × b | 🟡 1.04 | 🟠 1.15 | 🟢 0.73 | 🟡 0.98 | 🟠 1.49 | 🟢 0.62 | 🟢 0.60 |
+| a² | 🟠 1.29 | 🟠 1.33 | 🟡 0.94 | 🔴 1.59 | 🔴 1.69 | 🟢 0.75 | 🟢 0.41 |
+| a ÷ b | 🟠 1.36 | 🟠 1.14 | 🟢 0.80 | 🔴 1.55 | 🟠 1.48 | 🟢 0.89 | 🟢 0.85 |
+| √a | 🟠 1.26 | 🔴 1.55 | 🟢 0.47 | 🟠 1.30 | 🟠 1.28 | 🟠 1.20 | 🟢 0.59 |
+| 1/√a | 🟢 0.41 | 🟢 0.54 | 🟢 0.66 | 🔴 1.51 | 🟠 1.42 | 🟢 0.84 | 🟢 0.72 |
+| a × b + c | 🟢 0.73 | 🟢 0.71 | 🟡 0.97 | 🟠 1.29 | 🔴 1.63 | 🟢 0.70 | 🟢 0.71 |
+
+| Bits | 53 | 1,024 | 65,536 | 1,000,000 |
+|---|---|---|---|---|
+| to decimal text | 🟢 0.57 | 🟢 0.45 | 🟢 0.50 | 🟢 0.37 |
+| from decimal text | 🟢 0.71 | 🟢 0.87 | 🟢 0.80 | 🟢 0.80 |
+
+</details>
+
+<details>
+<summary>🧺 Lists of 1,000 numbers, and other conversions</summary>
+
+| Fast build, bits | 53 | 256 | 1,024 |
+|---|---|---|---|
+| add two lists | 🟠 1.15 | 🟢 0.79 | 🟠 1.20 |
+| multiply two lists | 🟡 1.02 | 🟢 0.57 | 🟠 1.26 |
+| sum of a list | 🟢 0.56 | 🟢 0.69 | 🟢 0.64 |
+| dot product | 🟢 0.17 | 🟢 0.27 | 🟢 0.45 |
+
+| Fast build, bits | 53 | 1,024 |
+|---|---|---|
+| from a double | 🟢 0.52 | 🟢 0.53 |
+| to a double | 🟢 0.53 | 🟢 0.78 |
+| from a whole number | 🟠 1.11 | 🟠 1.43 |
+| to a whole number | 🟢 0.16 | 🟢 0.27 |
+| from a fraction | 🟢 0.28 | 🟠 1.30 |
+| to a fraction | 🟢 0.48 | 🟡 0.95 |
+| round to a whole number | 🟢 0.51 | 🟠 1.17 |
+| compare | 🟡 1.01 | 🟢 0.84 |
+
+</details>
+
+## 🔬 How it works
+
+```mermaid
+flowchart LR
+    A(["a, b"]) --> B["compute a few<br>digits too many"]
+    B --> C{"could what is still<br>missing change<br>the rounding?"}
+    C -- "no" --> D["round once, and<br>say in which direction"]
+    C -- "yes" --> E["compute more digits,<br>or all of them"]
+    E --> C
+    D --> F(["the result"])
+```
+
+The trick is the question in the middle. Its answer is proven, not guessed, and one piece of code does
+the rounding for all operations.
+
+- **Up to 256 bits,** a number needs no memory of its own, and each length has its own straight code.
+- **Longer products** first compute only their upper half. It is nearly always enough.
+- **Very long products** go through a Fourier transform in floating point. It is still exact, because a
+  proof keeps its errors below one half, and then rounding to whole numbers removes them.
+- **Two files hold machine code** for newer x86-64 processors. Everything else is safe Rust.
+
+[How Plimsoll works](docs/how-it-works.md) goes through all of this, with pictures.
+
+## 🛟 Why believe it?
+
+- **MPFR is asked as well.** `./compare` gives both the same 1,000,000 random questions. A third of
+  them are built to be nasty: exact results, ties, a hair beside a tie, the ends of the exponent range.
+  Every bit, every direction and every flag is the same.
+- **Small numbers are checked completely.** All pairs of numbers of up to 6 bits, over a few exponents
+  and in all five roundings, are compared with exact fractions. With their relatives, that makes 24
+  million results in each test run.
+- **The tests are tested.** `tests/break.py` plants 59 mistakes in the code, one at a time, and looks
+  whether a test notices.
+- **The proofs are next to the code.** Whoever changes a loop sees what its error may be, and why.
+
+`./compare` also turned up a few faults in MPFR itself, such as flags that are not raised. They are in
+[`faults.rs`](crates/plimsoll-bench/src/faults.rs), each with its proof, and are counted apart.
+
+## 🔧 Work on it
 
 You need [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs),
 [cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [pre-commit](https://pre-commit.com).
@@ -19,38 +365,48 @@ pre-commit install
 ./check
 ```
 
-## Comparison with MPFR
+`./check` runs everything that CI runs: format, lints, licences and tests, for a plain processor and,
+if yours has the instructions, for a newer one. It takes a few minutes.
 
-`./compare` asks Plimsoll and MPFR the same random questions, a million of them unless told otherwise,
-and compares every bit of the results, the direction of rounding and the flags. One in three is built
-to be hard: exact, halfway between two numbers, a hair beside that, or at an end of the exponent range.
-A difference is made small and printed.
+| You want to | Look here |
+|---|---|
+| see how a result is rounded | [`round.rs`](crates/plimsoll-number/src/round.rs) |
+| read an operation from start to end | [`divide.rs`](crates/plimsoll-number/src/divide.rs) |
+| make long products faster | [`plimsoll-digits`](crates/plimsoll-digits/src), and its switch points in [`switch.rs`](crates/plimsoll-digits/src/switch.rs) |
+| know which crate may use which | [`test_crates.py`](tests/test_crates.py) |
+| follow the house rules | [`AGENTS.md`](AGENTS.md). They are written for AI assistants, and are just as good for people |
+
+**Comparing with MPFR.** `./compare` asks a million questions, unless told otherwise. A difference is
+made small and printed.
 
 ```sh
 ./compare
 ./compare fma sqrt --count 10000 --seed 7
 ```
 
-MPFR 4.2.2 has a few faults of its own. They are listed in `crates/plimsoll-bench/src/faults.rs`, each
-with its proof, and counted apart from other differences.
-
-## Benchmarks
-
-`./bench` asks Plimsoll and a judge the same questions, and compares times, memory and answers. The judge
-is MPFR 4.2.2 with GMP 6.3.0, and gmpy2 with the same two for calls from Python. They run in a
-[podman](https://podman.io) image, which the first run makes in about ten minutes. Every question is
-asked in two settings: `best` uses all that this processor can do, and `small` imitates a cheap machine,
-with code for any x86-64 processor, one thread and 512 MB of memory.
+**Benchmarks.** `./bench` asks Plimsoll and MPFR the same questions, and compares times, memory and
+answers. It does so in two settings: `best` uses all that this processor can do, and `small` imitates
+a cheap machine, with code for any x86-64 processor, one thread and 512 MB of memory. For calls from
+Python, the judge is gmpy2. The questions are in `benchmarks/questions.py`. They were fixed before any
+tuning, and none is ever changed or removed.
 
 ```sh
 ./bench --list
 ./bench mul to_decimal --setting small
 ```
 
-The questions are in `benchmarks/questions.py`. They were fixed before any tuning, and none is ever
-changed or removed.
+Both run MPFR in a [podman](https://podman.io) image, which the first run of `./bench` makes in about
+ten minutes.
 
-## Licence
+## 📜 Licence and thanks
 
-[LGPL-3.0-or-later](COPYING.LESSER), like MPFR. [NOTICE](NOTICE) names the files with code from
-other projects.
+[LGPL-3.0-or-later](COPYING.LESSER), like MPFR. Plimsoll stands on the shoulders of MPFR and GMP, and
+some of their code lives on here. [NOTICE](NOTICE) names each file with code from another project.
+
+These books and papers are good places to go deeper:
+
+- Richard Brent and Paul Zimmermann, [*Modern Computer
+  Arithmetic*](https://members.loria.fr/PZimmermann/mca/pub226.html): how to compute with long numbers.
+- Jean-Michel Muller and others, *Handbook of Floating-Point Arithmetic*: everything about rounding.
+- Laurent Fousse and others, "MPFR: A multiple-precision binary floating-point library with correct
+  rounding", ACM Transactions on Mathematical Software 33 (2007).

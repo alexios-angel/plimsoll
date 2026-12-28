@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" role="img" aria-labelledby="title">
+  <title id="title">PLIMSOLL, painted on the hull of a ship. Next to the name is the Plimsoll mark, a ring with a line through it, and the sea reaches exactly to that line. The marks for the load are numbers of bits: 24, 53, 113, 256, 1,024 and 1,000,000. The digits of the square root of 2 go down into the water.</title>
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#24324a"/>
+      <stop offset="1" stop-color="#101827"/>
+    </linearGradient>
+    <linearGradient id="paint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d1402f"/>
+      <stop offset="1" stop-color="#8f1f1a"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18a9c4" stop-opacity="0.55"/>
+      <stop offset="0.35" stop-color="#0a6a94" stop-opacity="0.84"/>
+      <stop offset="1" stop-color="#052a4e" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="deep" gradientUnits="userSpaceOnUse" x1="0" y1="285" x2="0" y2="425">
+      <stop offset="0" stop-color="#f3efe4"/>
+      <stop offset="0.12" stop-color="#b8eef2"/>
+      <stop offset="1" stop-color="#6fb7d0"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1280" height="440" rx="22"/></clipPath>
+    <!-- One wave is 160 wide, so a layer that moves by 160 looks the same again. -->
+    <path id="wave" d="M-160 0q40-11 80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0"/>
+  </defs>
+  <style>
+    .digits { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .words { font-family: ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .ship { animation: bob 7s ease-in-out infinite; }
+    .front { animation: drift 7s linear infinite; }
+    .back { animation: drift 11s linear infinite reverse; }
+    @keyframes bob { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+    @keyframes drift { to { transform: translateX(160px); } }
+    @media (prefers-reduced-motion: reduce) { .ship, .front, .back { animation: none; } }
+  </style>
+
+  <g clip-path="url(#frame)">
+    <g class="ship">
+      <rect y="-10" width="1280" height="460" fill="url(#steel)"/>
+      <rect y="254" width="1280" height="200" fill="url(#paint)"/>
+      <path d="M0 254H1280" stroke="#f3efe4" stroke-opacity="0.75" stroke-width="3"/>
+      <!-- The plates of the hull, with their rivets. -->
+      <g stroke="#000" stroke-opacity="0.35" stroke-width="2">
+        <path d="M0 38H1280M790 38V254M250 254V450M1010 254V450M1010 38V-10M430 38V-10"/>
+      </g>
+      <g stroke="#fff" stroke-opacity="0.13" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 23">
+        <path d="M12 26H1280M12 50H1280M802 74V250"/>
+      </g>
+
+      <!-- The name, in letters made of one line each, so that no font is needed. -->
+      <g transform="translate(84 76)" fill="none" stroke="#f3efe4" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0 98V0H38a28 28 0 0 1 0 56H0"/>
+        <path d="M100 0V98H152"/>
+        <path d="M190 0V98"/>
+        <path d="M230 98V0L272 60L314 0V98"/>
+        <path d="M414 15C404 4 393 0 383 0C364 0 354 12 354 25C354 58 417 41 417 73C417 88 404 98 385 98C371 98 359 93 351 83"/>
+        <ellipse cx="497" cy="49" rx="43" ry="49"/>
+        <path d="M578 0V98H630"/>
+        <path d="M668 0V98H720" transform="translate(-6)"/>
+      </g>
+      <text x="77" y="229" class="words" font-size="28" fill="#dbe4f0">As many digits as you want. Every last bit right.</text>
+
+      <!-- The mark. The upper edge of its line goes through the middle of the ring. -->
+      <g fill="none" stroke="#f3efe4">
+        <circle cx="925" cy="268" r="74" stroke-width="15"/>
+        <path d="M800 276H1050" stroke-width="16"/>
+      </g>
+      <text x="824" y="248" class="words" font-size="26" font-weight="700" text-anchor="middle" fill="#f3efe4">P</text>
+      <text x="1026" y="248" class="words" font-size="26" font-weight="700" text-anchor="middle" fill="#f3efe4">L</text>
+    </g>
+
+    <!-- The sea, with the square root of 2 going down into it. -->
+    <g class="back"><use href="#wave" x="0" y="289" fill="none" stroke="#8be4ee" stroke-opacity="0.45" stroke-width="3"/></g>
+    <g class="front">
+      <path d="M-160 295q40-11 80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0t80 0V450H-160Z" fill="url(#sea)"/>
+      <use href="#wave" x="0" y="295" fill="none" stroke="#e9fdff" stroke-opacity="0.9" stroke-width="4"/>
+    </g>
+    <!-- How deep it may float: the load is counted in bits. -->
+    <g class="ship">
+      <path d="M1100 220V412M1100 220h40M1100 276h40M1100 310h40M1100 344h40M1100 378h40M1100 412h40" fill="none" stroke="url(#deep)" stroke-width="6" stroke-linecap="square"/>
+      <g class="words" font-size="20" font-weight="700" fill="url(#deep)">
+        <text x="1154" y="227">24 bits</text>
+        <text x="1154" y="283">53</text>
+        <text x="1154" y="317">113</text>
+        <text x="1154" y="351">256</text>
+        <text x="1154" y="385">1,024</text>
+        <text x="1154" y="419">1,000,000</text>
+      </g>
+    </g>
+    <g class="digits" font-size="20.500" fill="#c9f6ff" xml:space="preserve">
+      <text x="78" y="341" fill-opacity="0.95">1.414213562373095<tspan fill-opacity="0.62">04880168872420969807856967187537694</tspan></text>
+      <text x="78" y="370" fill-opacity="0.44">8073176679737990732478462107038850387534327641572735</text>
+      <text x="78" y="399" fill-opacity="0.28">0138462309122970249248360558507372126441214970999358</text>
+      <text x="78" y="428" fill-opacity="0.15">3141322266592750559275579995050115278206057147010955</text>
+    </g>
+  </g>
+</svg>
