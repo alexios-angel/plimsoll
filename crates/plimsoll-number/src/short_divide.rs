@@ -90,7 +90,7 @@ fn divide_digits<const N: usize>(
     c.finish_short(out, Long { is_negative, exponent, digits, next, is_more: false })
 }
 
-/// Whether a result that is too small by less than 30 rounds like the exact one, and isn't exact. `digit` is its
+/// Whether a result that is too small by less than 33 rounds like the exact one, and isn't exact. `digit` is its
 /// lowest digit, which moves down by one bit later if `is_moving`.
 #[inline(always)]
 fn is_settled(digit: u64, precision: u64, is_moving: bool) -> bool {
@@ -98,7 +98,7 @@ fn is_settled(digit: u64, precision: u64, is_moving: bool) -> bool {
     // reach the next multiple of a half.
     let half = 1u64 << unused_bits(precision) >> 1 << u32::from(is_moving);
     let cut = digit & half.wrapping_sub(1);
-    half != 0 && cut != 0 && cut + 30 < half
+    half != 0 && cut != 0 && cut + 33 < half
 }
 
 /// The digits of a number, moved down by one bit if its exponent is odd, and the digit after them.
@@ -124,11 +124,26 @@ pub(crate) fn root<const N: usize>(
         return root_any(out, a, c);
     };
     let (fraction, below) = even_digits(a, x);
-    let (digits, next) = match root_below(&fraction, below) {
-        Some(digits) if is_settled(digits[0], c.precision, false) => (digits, 1),
-        _ => root_fixed(&fraction, below),
-    };
     let exponent = half_up(a.exponent);
+    match root_below(&fraction, below) {
+        Some(digits) if is_settled(digits[0], c.precision, false) => {
+            let (is_negative, next, is_more) = (false, 1, false);
+            c.finish_short(out, Long { is_negative, exponent, digits, next, is_more })
+        }
+        _ => exact_root(out, &fraction, below, exponent, c),
+    }
+}
+
+/// The same when the approximation isn't enough.
+#[inline(never)]
+fn exact_root<const N: usize>(
+    out: &mut Float,
+    fraction: &[u64; N],
+    below: u64,
+    exponent: i64,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (digits, next) = root_fixed(fraction, below);
     c.finish_short(out, Long { is_negative: false, exponent, digits, next, is_more: false })
 }
 

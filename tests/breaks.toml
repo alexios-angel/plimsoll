@@ -164,10 +164,10 @@ test = "plimsoll-digits --lib"
 why = "a digit of a short quotient is guessed although too much is left"
 file = "crates/plimsoll-digits/src/columns.rs"
 old = """            if is_negative || high >= top.value {
-                return false;
+                return None;
             }"""
 new = """            if is_negative {
-                return false;
+                return None;
             }
             let high = high.min(top.value - 1);"""
 test = "plimsoll-digits --lib"
@@ -213,6 +213,13 @@ file = "crates/plimsoll-digits/src/fixed.rs"
 old = """        quotient = quotient.wrapping_sub(1);
         rest += i128::from(divisor);"""
 new = "        rest += i128::from(divisor);"
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "the approximate root of two digits can be too large"
+file = "crates/plimsoll-digits/src/fixed.rs"
+old = "    Some(pair(root, 0) + u128::from(half) + times_x(half) - 2)"
+new = "    Some(pair(root, 0) + u128::from(half) + times_x(half) + 8)"
 test = "plimsoll-digits --lib"
 
 [[break]]

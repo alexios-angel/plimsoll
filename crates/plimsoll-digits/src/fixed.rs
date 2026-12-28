@@ -149,12 +149,12 @@ pub fn quotient_below<const N: usize>(rest: [u64; N], divisor: &[u64; N]) -> Opt
     Some(digits)
 }
 
-/// The root of [`root_fixed`] in less time, but only nearly right: the true one is larger by less than 30. There
+/// The root of [`root_fixed`] in less time, but only nearly right: the true one is larger by less than 33. There
 /// is one for one or two digits only.
 ///
 /// ```
 /// let [root] = plimsoll_digits::root_below(&[1 << 62], 0).unwrap();
-/// assert!((1 << 63) - root < 30);
+/// assert!((1 << 63) - root < 33);
 /// ```
 #[inline(always)]
 pub fn root_below<const N: usize>(high: &[u64; N], below: u64) -> Option<[u64; N]> {
@@ -163,22 +163,43 @@ pub fn root_below<const N: usize>(high: &[u64; N], below: u64) -> Option<[u64; N
         digits[0] = root_of_digit(high[0]);
         return (below == 0).then_some(digits);
     }
-    if N != 2 {
+    // The few numbers at the very end of the range are left to the exact way.
+    if N != 2 || high[1] > ALMOST_ALL {
         return None;
     }
-    let (root, left) = root_of_pair(high[1], high[0]);
-    // Half of what is left, divided by the root. It is at most the root, and the few times when it is equal are
-    // left to the exact way.
-    let half = (left >> 1) as u64;
-    if half >= root {
-        return None;
-    }
-    let (second, _) = divide_pair(half, (left as u64) << 63 | below >> 1, root);
-    // Both roundings together make this too small by less than 2. Leaving out the square of the digit makes it
-    // too large by less than 1.
-    let sum = pair(root, second) - 1;
+    let sum = root_of_two(high[1], high[0])?;
     [digits[0], digits[1]] = [sum as u64, (sum >> 64) as u64];
     Some(digits)
+}
+
+/// The square root of a number n of two digits, times B. This follows mpfr_sqrt2_approx in MPFR 4.2.2, src/sqrt.c,
+/// but finds the first digit without branches.
+#[inline(always)]
+fn root_of_two(high: u64, low: u64) -> Option<u128> {
+    let x = inverse_root_digit(high);
+    let times_x = |y: u64| (u128::from(x) * u128::from(y)) >> 64;
+    // The root of high * B is R = high * (B + x) / B. The error of x and the rounding make this too small by less than
+    // 26, and `low` adds less than 1 to the root. So a part from 0 to 27 is missing.
+    let first = high + times_x(high) as u64;
+    let left = pair(high, low) - u128::from(first) * u128::from(first);
+    // Whole units of that part: left / 2R, from the highest bits of both. Less than 1.23 is missing afterwards, since
+    // cutting x to 8 bits takes away up to 27 / 128, and cutting off `left` 1 / 128.
+    let more = ((left >> 57) as u64 * (x >> 57 | 128)) >> 15;
+    let root = first + more;
+    let left = left.wrapping_sub(u128::from(more) * (u128::from(first) + u128::from(root)));
+    // Rarely, this has one bit too many. It also has if there was a unit too much, because it is below zero then.
+    let half = u64::try_from(left >> 1).ok()?;
+    // What is missing now is t = left / (2 * root + t). In units of 1 / B, half * (B + x) / B is
+    //
+    // - too small by less than 25 for x, 1 for the rounding, 1 for the bit that `half` has lost, and 1/2 for what the
+    //   number has below its second digit;
+    // - too small by less than 3.03, because R stands for the root. The two differ by less than 1.23 if the root is
+    //   smaller, which counts t * B / R times. That is at most 1.23 * 2;
+    // - too large by at most t^2 = 1.52 for leaving out t in the divisor. If the root is larger than R by a, that makes
+    //   up to 2 * a * t more, but then t is below 1 - a, and both together are below 1.
+    //
+    // So with 2 less, it is too small by more than 0 and by less than 33.
+    Some(pair(root, 0) + u128::from(half) + times_x(half) - 2)
 }
 
 /// One step of a long division: divides `rest * B`, and leaves the remainder.
@@ -279,6 +300,25 @@ fn inverse_root(d: u64) -> u64 {
     // bits. The step leaves 3/2 * 2^-32 / 2. `short` is too large by up to 1, which costs v^3 / 2^70 < 0.1.
     let error = (v * v).wrapping_mul(short).wrapping_neg();
     (v << 10) + (((u128::from(v) * u128::from(error)) >> 64) as u64 >> 6)
+}
+
+/// Up to here, 2^96 / sqrt(d) is at least B + 25.
+const ALMOST_ALL: u64 = u64::MAX - 63;
+
+/// 2^96 / sqrt(d) - B for a `d` from 2^62 to `ALMOST_ALL`, too small by less than 25.
+///
+/// This follows __gmpfr_invsqrt_limb_approx in the same file, with a bound of its own.
+#[inline(always)]
+fn inverse_root_digit(d: u64) -> u64 {
+    // This is V = 2^63 / sqrt(d), too small by a part p of its size, which is below 2^-32 + 1.1 / V.
+    let v = inverse_root(d);
+    // The third step. e = 1 - v^2 * d / 2^126 is less than 2 * p. `error` is that in units of 2^-61, too small by up to
+    // 1, which counts for v / 2^29 < 8. v * error is below 2^64: it is at most 2^62 * V * p < 2^62 + 1.1 * 2^62.
+    let product = ((u128::from(v * v) * u128::from(d)) >> 64) as u64;
+    let error = (1 << 61) - (product + 2) / 2;
+    // The step leaves 3/2 * p^2 of the size, which is below 15.4 for V = 2^31, and less for others. The rounding
+    // adds 1.
+    (v << 33).wrapping_add((v * error) >> 29)
 }
 
 /// The square root of `high * B`, too small by less than 30, for a `high` from 2^62 on.
@@ -509,7 +549,17 @@ mod tests {
             assert!(below(x, 126) && !below(x + 3, 126), "{d}");
             let v = coarse_inverse_root(d).0;
             assert!(below(v, 106) && !below(v + (v >> 16) + 1, 106), "{d}");
+            check_third_step(d.min(ALMOST_ALL));
         }
+    }
+
+    /// Compares with the root of (2^318 - 1) / d, which is 2^63 times as large.
+    fn check_third_step(d: u64) {
+        let (mut square, mut root) = ([0; 5], [0; 2]);
+        crate::divide_digit(&mut square, &[!0, !0, !0, !0, (1 << 62) - 1], d);
+        crate::square_root(&mut root, &square[..4], &Limits::none()).unwrap();
+        let error = (pair(root[1], root[0]) >> 63) - pair(1, inverse_root_digit(d));
+        assert!(error < 25, "{d}: {error}");
     }
 
     /// The digit that rounds like what a general function has left over, from twice the rest and the whole.
@@ -590,7 +640,7 @@ mod tests {
             assert_eq!(digits[..], root[..], "{high:?}");
             assert_eq!(next, expect(&rest, &root, true), "{high:?}");
             if let Some(below) = root_below::<N>(high[..].try_into().unwrap(), number[N - 1]) {
-                assert!(above(&digits, &below) < 30, "{high:?}");
+                assert!(above(&digits, &below) < 33, "{high:?}");
             }
         }
     }
