@@ -159,7 +159,11 @@ fn newton_step(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     let n = out.len();
     let h = n / 2 + 2;
     let mut w = limits.zeros(h)?;
-    inverse_root_high(&mut w, &mut a[a.len() - 2 * h - 2..].to_vec(), limits)?;
+    let top = &a[a.len() - 2 * h - 2..];
+    let mut upper = limits.list(top.len())?;
+    upper.extend_from_slice(top);
+    inverse_root_high(&mut w, &mut upper, limits)?;
+    drop(upper);
     // Now it is never too large, and too small by less than 3 units, which is 6 / B^h of its size.
     subtract_one(&mut w);
     let mut power = limits.zeros(2 * h)?;

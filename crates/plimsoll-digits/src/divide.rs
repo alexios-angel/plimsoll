@@ -99,21 +99,21 @@ impl TopTwo {
 }
 
 /// A divisor of two digits or more, moved up until its highest bit is set.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Divisor {
-    digits: Vec<u64>,
+    digits: Memory<u64>,
     shift: u32,
     top: TopTwo,
 }
 
 impl Divisor {
     /// Prepares a divisor without zeros at the top.
-    pub fn new(divisor: &[u64]) -> Divisor {
+    pub fn new(divisor: &[u64], limits: &Limits) -> Result<Divisor> {
         let shift = divisor[divisor.len() - 1].leading_zeros();
-        let mut digits = vec![0; divisor.len()];
+        let mut digits = limits.zeros(divisor.len())?;
         shift_left(&mut digits, divisor, shift);
         let top = TopTwo::new(digits[digits.len() - 1], digits[digits.len() - 2]);
-        Divisor { digits, shift, top }
+        Ok(Divisor { digits, shift, top })
     }
 
     /// Divides `a`. `rest` needs one digit more than `a`, and has the remainder in its lowest digits
@@ -164,7 +164,7 @@ pub fn divide(
         rest[0] = divide_by_digit(quotient, a, &DigitDivisor::new(digit));
         return Ok(());
     }
-    Divisor::new(divisor).divide(quotient, rest, a, limits)
+    Divisor::new(divisor, limits)?.divide(quotient, rest, a, limits)
 }
 
 /// Divides `rest`, whose highest digits are below the divisor, by a divisor with its highest bit set. The quotient has
@@ -223,7 +223,7 @@ fn divide_normal(
 /// section 3.4 of Brent and Zimmermann, "Modern Computer Arithmetic", 2010.
 struct Inverse<'a> {
     /// k digits, too small by less than 3 + 2 / B units, and never too large.
-    digits: Memory<'a, u64>,
+    digits: Memory<u64>,
     factor: Factor<'a>,
     limits: &'a Limits,
 }

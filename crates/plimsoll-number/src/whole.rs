@@ -119,9 +119,7 @@ pub fn to_whole_first(x: &Float, how: Whole, c: &mut Context) -> Result<(Float, 
     if !x.is_regular() || is_whole(x) {
         return crate::convert::round(x, c);
     }
-    let mut exact = Context::new(x.precision)?;
-    exact.exponents = crate::ExponentRange::WIDEST;
-    let (whole, _) = to_whole(x, how, &mut exact)?;
+    let (whole, _) = to_whole(x, how, &mut c.inner(x.precision)?)?;
     crate::convert::round(&whole, c)
 }
 
@@ -164,7 +162,9 @@ pub fn fraction_of(x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     }
     // Take the bits before the point away.
     let before = part.exponent.unsigned_abs();
-    let mut digits = part.digits[..part.digits.len() - (before / 64) as usize].to_vec();
+    let below = &part.digits[..part.digits.len() - (before / 64) as usize];
+    let mut digits = c.limits.list(below.len())?;
+    digits.extend_from_slice(below);
     if let Some(top) = digits.last_mut() {
         *top &= u64::MAX >> (before % 64);
     }

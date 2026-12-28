@@ -4,9 +4,9 @@
 //! bit", ACM Transactions on Mathematical Software 17 (1991).
 
 use crate::context::{Context, Round};
-use crate::float::{Digits, Float, INLINE, Part, reserve};
+use crate::float::{Digits, Float, INLINE, Part};
 use crate::round::Raw;
-use plimsoll_base::Result;
+use plimsoll_base::{Limits, Result, Room};
 use std::cmp::Ordering;
 
 /// A number close to one that isn't known exactly.
@@ -19,26 +19,24 @@ use std::cmp::Ordering;
 /// last digit, which is at most 2 * 2^-64n of the result, because the result is at least 1/2. In units
 /// of 2^-64n that is x + y + 2, and the term x * y is below 1 as long as both errors are below 2^32n. For
 /// a / b the same holds with (1 + x) / (1 - y) - 1, which is at most x + y + 2 * (x + y) * y.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Approximation {
     is_negative: bool,
     exponent: i64,
     digits: Digits,
     error: u64,
+    /// The memory of the digits.
+    _room: Room,
 }
 
 /// Room for so many digits that are only needed for a moment. A few don't need an allocation.
 macro_rules! room {
-    ($name:ident, $count:expr) => {
+    ($name:ident, $count:expr, $c:expr) => {
         let count = $count;
-        let (mut short, mut long) = ([0; 2 * INLINE], Vec::new());
+        let (mut short, mut long) = ([0; 2 * INLINE], None);
         let $name = match short.get_mut(..count) {
             Some(short) => short,
-            None => {
-                reserve(&mut long, count)?;
-                long.resize(count, 0);
-                &mut long[..]
-            }
+            None => &mut long.insert($c.limits.zeros(count)?)[..],
         };
     };
 }
@@ -53,13 +51,15 @@ impl Approximation {
         is_more: bool,
         error: u64,
         count: usize,
+        limits: &Limits,
     ) -> Result<Approximation> {
+        let room = limits.room(count.saturating_mul(8))?;
         let empty = digits.len();
         let digits = plimsoll_digits::trim(digits);
         let empty = empty - digits.len();
         let zeros = digits.last().map_or(0, |top| top.leading_zeros());
         let mut all = Digits::default();
-        let kept = all.prepare(count.max(1))?;
+        let kept = all.prepare(count.max(1), limits)?;
         let (cut, used) = digits.split_at(digits.len().saturating_sub(count));
         let place = kept.len() - used.len();
         plimsoll_digits::shift_left(&mut kept[place..], used, zeros);
@@ -72,12 +72,13 @@ impl Approximation {
         }
         let error = error.saturating_add(2 * u64::from(is_more));
         let exponent = exponent - 64 * empty as i64 - i64::from(zeros);
-        Ok(Approximation { is_negative, exponent, digits: all, error })
+        Ok(Approximation { is_negative, exponent, digits: all, error, _room: room })
     }
 
     /// A number that is known exactly, with at most `count` digits of it.
-    pub(crate) fn from_part(part: Part<'_>, count: usize) -> Result<Approximation> {
-        Approximation::cut(part.is_negative, part.exponent, part.digits, false, 0, count)
+    pub(crate) fn from_part(part: Part<'_>, count: usize, c: &Context) -> Result<Approximation> {
+        let Part { is_negative, exponent, digits } = part;
+        Approximation::cut(is_negative, exponent, digits, false, 0, count, &c.limits)
     }
 
     /// Whether it is exact.
@@ -92,14 +93,14 @@ impl Approximation {
 
     /// The digits after the point of a number below 1, too small by less than so many units of the last one. There are
     /// none if the number is less than 2^-63, or not below 1.
-    pub(crate) fn into_fraction(mut self) -> Option<(Digits, u64)> {
+    pub(crate) fn as_fraction(&mut self) -> Option<(&mut [u64], u64)> {
         let shift = u32::try_from(self.exponent.checked_neg()?).ok().filter(|&shift| shift < 64)?;
         let digits = self.digits.get_mut();
         plimsoll_digits::shift_right(digits, shift);
         // The number may have been too large or too small by `error`, and moving it cut off less than one unit.
         let is_below_zero = plimsoll_digits::subtract_from(digits, &[self.error]);
         let error = self.error.checked_mul(2)?.checked_add(1)?;
-        (!is_below_zero).then_some((self.digits, error))
+        (!is_below_zero).then_some((digits, error))
     }
 
     /// The product, with `count` digits. Both factors have to have at least as many, or be exact.
@@ -110,7 +111,7 @@ impl Approximation {
         c: &Context,
     ) -> Result<Approximation> {
         let (a, b) = (self.digits.get(), other.digits.get());
-        room!(product, a.len() + b.len());
+        room!(product, a.len() + b.len(), c);
         let (a, b) = (without_low_zeros(a), without_low_zeros(b));
         let place = product.len() - a.len() - b.len();
         if std::ptr::eq(self, other) {
@@ -125,6 +126,7 @@ impl Approximation {
             false,
             joint_error(self.error, other.error),
             count,
+            &c.limits,
         )
     }
 
@@ -138,13 +140,13 @@ impl Approximation {
         let (above, below) = (self.digits.get(), without_low_zeros(other.digits.get()));
         let length = below.len() + count + 1;
         let above = &above[above.len().saturating_sub(length)..];
-        room!(padded, length);
+        room!(padded, length, c);
         padded[length - above.len()..].copy_from_slice(above);
-        room!(quotient, count + 2);
+        room!(quotient, count + 2, c);
         if let &[digit] = below {
             plimsoll_digits::divide_digit(quotient, padded, digit);
         } else {
-            room!(rest, length + 1);
+            room!(rest, length + 1, c);
             plimsoll_digits::divide(quotient, rest, padded, below, &c.limits)?;
         }
         Approximation::cut(
@@ -155,6 +157,7 @@ impl Approximation {
             // Digits of the upper number that were not used cost far less than one unit.
             joint_error(self.error, other.error).saturating_add(1),
             count,
+            &c.limits,
         )
     }
 
@@ -175,7 +178,8 @@ impl Approximation {
         }
         let exact = |x: u64| {
             let Float { exponent, digits, .. } = Float::from(x);
-            Approximation { is_negative: false, exponent, digits, error: 0 }
+            let _room = Room::default();
+            Approximation { is_negative: false, exponent, digits, error: 0, _room }
         };
         let mut power = exact(start);
         if left == 0 {
@@ -275,7 +279,7 @@ mod tests {
             let count = 1 + i % 9;
             let more = count + 8;
             let parts = [1 + i % 5, count, more].map(|length| number(random, length));
-            let of = |x: &Float, count| Approximation::from_part(x.part(), count).unwrap();
+            let of = |x: &Float, count| Approximation::from_part(x.part(), count, &c).unwrap();
             let mut pair = [of(&parts[0], count), of(&parts[0], more)];
             for _ in 0..1 + random.below(6) {
                 let next = &parts[random.below(3)];
@@ -304,20 +308,20 @@ mod tests {
                 largest =
                     largest.max(crate::div(&error, &bound, &mut c).unwrap().0.to_f64(Round::Up));
             }
-            check_fraction(&pair[0], &true_x, &better, &mut c);
+            let [x, _] = pair;
+            check_fraction(x, &true_x, &better, &mut c);
         }
         largest
     }
 
     /// The digits after the point are at most the true ones, and lack less than they say.
-    fn check_fraction(x: &Approximation, true_x: &Float, better: &Float, c: &mut Context) {
-        let mut x = x.clone();
+    fn check_fraction(mut x: Approximation, true_x: &Float, better: &Float, c: &mut Context) {
         // Any exponent will do, as long as the number is below one.
         let moved = -(x.exponent.rem_euclid(64)) - x.exponent;
         x.exponent += moved;
         let count = x.digits.get().len() as i64;
-        let Some((digits, error)) = x.into_fraction() else { return };
-        let low = Float::from_digits(false, digits.get(), -64 * count - moved).unwrap();
+        let Some((digits, error)) = x.as_fraction() else { return };
+        let low = Float::from_digits(false, digits, -64 * count - moved).unwrap();
         let room = Float::from_digits(false, &[error], -64 * count - moved).unwrap();
         let above = sub(true_x, &low, c).unwrap().0;
         assert!(crate::add(&above, better, c).unwrap().0 >= Float::zero(false));
@@ -335,6 +339,7 @@ mod tests {
     /// All fractions of six bits are followed by zeros up to 64 bits, plus a small part.
     #[test]
     fn certain_means_that_both_ends_are_rounded_alike() {
+        let c = Context::new(53).unwrap();
         for (top, small) in (32..64u64).flat_map(|t| (0..128u64).map(move |s| (t, s))) {
             for (error, rounding) in [(1, Round::Nearest), (3, Round::Down), (40, Round::Nearest)] {
                 // The small part has 7 bits, so 13 bits are used, and those below are empty.
@@ -342,8 +347,8 @@ mod tests {
                 if digit >> 63 == 0 {
                     continue;
                 }
-                let digits = Digits::Here(1, [digit, 0, 0, 0]);
-                let x = Approximation { is_negative: false, exponent: 0, digits, error };
+                let part = Part { is_negative: false, exponent: 0, digits: &[digit] };
+                let x = Approximation { error, ..Approximation::from_part(part, 1, &c).unwrap() };
                 let distance = small.abs_diff(64);
                 let bits = if rounding == Round::Nearest { 5 } else { 6 };
                 assert_eq!(x.is_certain(bits, rounding), distance > error + u64::from(small < 64));

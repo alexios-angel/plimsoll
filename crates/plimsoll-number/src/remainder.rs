@@ -6,7 +6,7 @@
 use crate::context::Context;
 use crate::float::{Float, Kind};
 use crate::round::unused_bits;
-use plimsoll_base::{Limits, Result};
+use plimsoll_base::{Limits, Memory, Result};
 use plimsoll_digits::{bits, compare, shift_right, subtract_from, trim_list};
 use std::cmp::Ordering::{self, Equal, Greater, Less};
 
@@ -63,19 +63,24 @@ pub fn remainder_quotient(x: &Float, y: &Float, c: &mut Context) -> Result<(Floa
 }
 
 /// A number as an odd whole number times a power of two.
-fn odd_part(x: &Float) -> (Vec<u64>, i64) {
+fn odd_part(x: &Float, limits: &Limits) -> Result<(Memory<u64>, i64)> {
     let precision = x.min_precision();
     let count = crate::float::digits_for(precision);
-    let mut digits = x.digits()[x.digits().len() - count..].to_vec();
+    let mut digits = copy_of(&x.digits()[x.digits().len() - count..], limits)?;
     shift_right(&mut digits, unused_bits(precision));
-    (digits, x.exponent - precision as i64)
+    Ok((digits, x.exponent - precision as i64))
+}
+
+fn copy_of(digits: &[u64], limits: &Limits) -> Result<Memory<u64>> {
+    let mut copy = limits.list(digits.len())?;
+    copy.extend_from_slice(digits);
+    Ok(copy)
 }
 
 /// The digits of a number times a power of two.
-fn moved_up(x: &[u64], shift: u64) -> Result<Vec<u64>> {
+fn moved_up(x: &[u64], shift: u64, limits: &Limits) -> Result<Memory<u64>> {
     let skip = usize::try_from(shift / 64).unwrap_or(usize::MAX);
-    let mut out = Vec::new();
-    crate::float::reserve(&mut out, skip.saturating_add(x.len() + 1))?;
+    let mut out = limits.list(skip.saturating_add(x.len() + 1))?;
     out.resize(skip + x.len(), 0);
     let top = plimsoll_digits::shift_left(&mut out[skip..], x, (shift % 64) as u32);
     out.push(top);
@@ -84,19 +89,20 @@ fn moved_up(x: &[u64], shift: u64) -> Result<Vec<u64>> {
 }
 
 /// Quotient and remainder, without zeros at the top.
-fn divided(a: &[u64], b: &[u64], limits: &Limits) -> Result<(Vec<u64>, Vec<u64>)> {
+fn divided(a: &[u64], b: &[u64], limits: &Limits) -> Result<(Memory<u64>, Memory<u64>)> {
     if a.len() < b.len() {
-        return Ok((Vec::new(), a.to_vec()));
+        return Ok((limits.list(0)?, copy_of(a, limits)?));
     }
-    let (mut quotient, mut rest) = (vec![0; a.len() + 1 - b.len()], vec![0; a.len() + 1]);
+    let mut quotient = limits.zeros(a.len() + 1 - b.len())?;
+    let mut rest = limits.zeros(a.len() + 1)?;
     plimsoll_digits::divide(&mut quotient, &mut rest, a, b, limits)?;
     trim_list(&mut quotient);
     trim_list(&mut rest);
     Ok((quotient, rest))
 }
 
-fn product(a: &[u64], b: &[u64], limits: &Limits) -> Result<Vec<u64>> {
-    let mut out = vec![0; a.len() + b.len()];
+fn product(a: &[u64], b: &[u64], limits: &Limits) -> Result<Memory<u64>> {
+    let mut out = limits.zeros(a.len() + b.len())?;
     if !a.is_empty() && !b.is_empty() {
         plimsoll_digits::multiply(&mut out, a, b, limits)?;
     }
@@ -105,18 +111,18 @@ fn product(a: &[u64], b: &[u64], limits: &Limits) -> Result<Vec<u64>> {
 }
 
 /// `2^exponent` modulo a number.
-fn power_modulo(exponent: u64, modulus: &[u64], limits: &Limits) -> Result<Vec<u64>> {
+fn power_modulo(exponent: u64, modulus: &[u64], limits: &Limits) -> Result<Memory<u64>> {
     // The first bits of the exponent give a power that is hardly longer than the modulus.
     let mut left = 0;
     while exponent >> left > 2 * bits(modulus) as u64 {
         left += 1;
     }
-    let mut power = divided(&moved_up(&[1], exponent >> left)?, modulus, limits)?.1;
+    let mut power = divided(&moved_up(&[1], exponent >> left, limits)?, modulus, limits)?.1;
     for place in (0..left).rev() {
         limits.check()?;
         let mut square = product(&power, &power, limits)?;
         if exponent >> place & 1 == 1 {
-            square = moved_up(&square, 1)?;
+            square = moved_up(&square, 1, limits)?;
         }
         power = divided(&square, modulus, limits)?.1;
     }
@@ -125,16 +131,20 @@ fn power_modulo(exponent: u64, modulus: &[u64], limits: &Limits) -> Result<Vec<u
 
 /// Divides the sizes of two regular numbers. Gives the lowest bits of the quotient, rounded down, and the
 /// remainder and the divisor as whole numbers with the same exponent, which follows.
-fn divide_whole(x: &Float, y: &Float, limits: &Limits) -> Result<(u64, Vec<u64>, Vec<u64>, i64)> {
-    let ((mx, ex), (my, ey)) = (odd_part(x), odd_part(y));
-    let lowest = |quotient: Vec<u64>| quotient.first().copied().unwrap_or(0);
+fn divide_whole(
+    x: &Float,
+    y: &Float,
+    limits: &Limits,
+) -> Result<(u64, Memory<u64>, Memory<u64>, i64)> {
+    let ((mx, ex), (my, ey)) = (odd_part(x, limits)?, odd_part(y, limits)?);
+    let lowest = |quotient: Memory<u64>| quotient.first().copied().unwrap_or(0);
     if ex <= ey {
-        let my = moved_up(&my, ey.abs_diff(ex))?;
+        let my = moved_up(&my, ey.abs_diff(ex), limits)?;
         let (quotient, rest) = divided(&mx, &my, limits)?;
         return Ok((lowest(quotient), rest, my, ex));
     }
     // The remainder modulo 2^63 * y has all that is needed: its quotient by y has the lowest bits.
-    let wide = moved_up(&my, QUOTIENT_BITS)?;
+    let wide = moved_up(&my, QUOTIENT_BITS, limits)?;
     let power = power_modulo(ex.abs_diff(ey), &wide, limits)?;
     let left = divided(&product(&power, &mx, limits)?, &wide, limits)?.1;
     let (quotient, rest) = divided(&left, &my, limits)?;
@@ -157,17 +167,16 @@ fn remainder_with(
         let (rest, direction) = crate::convert::round(x, c)?;
         return Ok((rest, 0, direction));
     }
-    let (mut quotient, mut rest, divisor, exponent) = divide_whole(x, y, &c.limits)?;
+    let (mut quotient, mut rest, mut divisor, exponent) = divide_whole(x, y, &c.limits)?;
     let mut is_negative = x.is_negative;
     if is_nearest && !rest.is_empty() {
-        let twice = moved_up(&rest, 1)?;
+        let twice = moved_up(&rest, 1, &c.limits)?;
         let order = compare(&twice, &divisor);
         if order == Greater || order == Equal && quotient & 1 == 1 {
             // y - rest, with the other sign.
-            let mut other = divisor.clone();
-            subtract_from(&mut other, &rest);
-            trim_list(&mut other);
-            rest = other;
+            subtract_from(&mut divisor, &rest);
+            trim_list(&mut divisor);
+            rest = divisor;
             is_negative = !is_negative;
             quotient = quotient.wrapping_add(1);
         }

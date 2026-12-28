@@ -219,6 +219,8 @@ settings:
   and overflow are ordinary results. A panic is a bug, whatever the input was.
 - **Long calls can be stopped.** With `c.limits = Limits::none().with_seconds(2.0)?`, a call gives up
   after about two seconds. `with_interrupt` takes a function that says when to stop.
+- **Memory has a limit, too, if you want one.** With `Limits::none().with_bytes(100_000_000)`, a call
+  that would need more than 100 MB, its result included, is an error before it takes them.
 - **[All 349 functions of MPFR](docs/functions.md)** are in a list that says which ones are there.
 
 ## 🚦 What works
@@ -238,8 +240,6 @@ settings:
 
 What else is missing:
 
-- **A limit on memory doesn't count everything yet.** The result of a call and some of its notes slip
-  through.
 - **It has only been tested on Linux with x86-64 so far.** Nobody has measured how fast it is on ARM.
 - **Complex numbers and intervals** are for later, if at all.
 

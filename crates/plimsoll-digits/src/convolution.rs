@@ -282,12 +282,12 @@ pub(crate) fn multiply_digits(
 /// be had for less, if it is known up to a multiple of that.
 pub(crate) struct Factor<'a> {
     shape: Shape,
-    roots: Roots<'a>,
-    values: Memory<'a, Four>,
+    roots: Roots,
+    values: Memory<Four>,
     is_transformed: bool,
     /// Memory for the values of the other number, and for m digits.
-    others: Memory<'a, Four>,
-    digits: Memory<'a, u64>,
+    others: Memory<Four>,
+    digits: Memory<u64>,
     limits: &'a Limits,
 }
 

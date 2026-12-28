@@ -4,7 +4,7 @@ use crate::context::Context;
 use crate::float::{Float, Kind, Part, digits_for};
 use crate::round::{Below, Raw};
 use crate::short::with_count;
-use plimsoll_base::Result;
+use plimsoll_base::{Memory, Result};
 use plimsoll_digits::{
     add_one, add_to as add_digits, combine_shifted, shift_left, shift_left_in, shift_right,
     subtract_from, subtract_one,
@@ -233,7 +233,7 @@ fn add_equal(
         return Ok(None);
     }
     let (skip, shift) = ((gap / 64) as usize, (gap % 64) as u32);
-    let digits = out.prepare(c.precision)?;
+    let digits = out.prepare(c.precision, &c.limits)?;
     // b moves down. What falls off below is kept in `next` and `is_more`.
     let (lost, kept) = b.digits.split_at(skip);
     let after = kept[0];
@@ -363,9 +363,8 @@ fn combine_inside(
 
 impl Context {
     /// Digits moved down by less than 64 bits, with one more digit below if there is a shift.
-    fn moved(&mut self, digits: &[u64], shift: u32) -> Result<Vec<u64>> {
-        let mut moved = Vec::new();
-        crate::float::reserve(&mut moved, digits.len() + 1)?;
+    fn moved(&mut self, digits: &[u64], shift: u32) -> Result<Memory<u64>> {
+        let mut moved = self.limits.list(digits.len() + 1)?;
         if shift == 0 {
             moved.extend_from_slice(digits);
         } else {
@@ -402,7 +401,7 @@ pub(crate) fn compare_digits(a: &[u64], b: &[u64]) -> Ordering {
 mod tests {
     use super::*;
     use crate::context::Round;
-    use plimsoll_base::Random;
+    use plimsoll_base::{Limits, Random};
 
     /// A number whose digits are random, or often all ones or zeros, which gives long carries.
     fn number(random: &mut Random, count: usize, unused: u32, exponent: i64) -> Float {
@@ -411,7 +410,9 @@ mod tests {
         digits[count - 1] |= 1 << 63;
         digits[0] = digits[0] >> unused << unused;
         let mut x = Float::default();
-        x.prepare(64 * count as u64 - u64::from(unused)).unwrap().copy_from_slice(&digits);
+        x.prepare(64 * count as u64 - u64::from(unused), &Limits::none())
+            .unwrap()
+            .copy_from_slice(&digits);
         (x.kind, x.exponent, x.is_negative) = (Kind::Regular, exponent, random.word() & 1 == 1);
         x
     }

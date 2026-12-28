@@ -2,7 +2,7 @@
 
 use crate::context::Context;
 use crate::convert::clamp;
-use crate::float::{Float, Kind, Part, digits_for, reserve};
+use crate::float::{Float, Kind, Part, digits_for};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::Result;
@@ -62,6 +62,7 @@ pub(crate) fn divide_whole_any(
     is_negative: bool,
     c: &mut Context,
 ) -> Result<Ordering> {
+    let _room = c.limits.room(a.len().saturating_add(b.len()).saturating_mul(8))?;
     let a = Float::from_digits(is_negative, a, exponent)?;
     let b = Float::from_digits(false, b, 0)?;
     divide_parts(out, a.part(), b.part(), c)
@@ -166,16 +167,13 @@ pub(crate) fn divide_with_rest(
     // One digit more than the result has, and one at the top that is 0 or 1.
     let count = digits_for(c.precision).saturating_add(2);
     let length = b.digits.len() + count - 1;
-    let mut above = Vec::new();
-    reserve(&mut above, length)?;
+    let mut above = c.limits.list(length)?;
     let missing = length.saturating_sub(a.digits.len());
     let (cut, used) = a.digits.split_at(a.digits.len().saturating_sub(length));
     above.resize(missing, 0);
     above.extend_from_slice(used);
     let mut quotient = c.work(count)?;
-    let mut rest = Vec::new();
-    reserve(&mut rest, length + 1)?;
-    rest.resize(length + 1, 0);
+    let mut rest = c.limits.zeros(length + 1)?;
     plimsoll_digits::divide(&mut quotient, &mut rest, &above, b.digits, &c.limits)?;
     // Digits of a that were cut off are less than one unit of the quotient, like the remainder.
     let is_more = is_cut || rest[..b.digits.len()].iter().chain(cut).any(|&digit| digit != 0);

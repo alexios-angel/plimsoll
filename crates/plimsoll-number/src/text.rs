@@ -4,13 +4,13 @@
 //! same number back is Matula, "In-and-out conversions", Communications of the ACM 11 (1968).
 
 use crate::approximation::Approximation;
-use crate::context::{Context, ExponentRange, Round};
+use crate::context::{Context, Round};
 use crate::convert::to_integer;
 use crate::divide::{divide_parts, divide_whole};
 use crate::float::{Float, Kind, Part, digits_for};
 use crate::multiply::multiply_parts;
 use crate::round::{Raw, direction};
-use plimsoll_base::{Error, Result};
+use plimsoll_base::{Error, Limits, Memory, Result, Room, Stop};
 use plimsoll_digits::{
     Places, add_one_place, fraction_digits, fraction_places, from_radix, to_radix,
 };
@@ -74,7 +74,7 @@ pub fn digits_needed(precision: u64, base: u8) -> Result<usize> {
         // memory. The table of fractions in the tests shows how close it can come.
         1 + (precision as f64 / f64::from(base).log2()).ceil() as u64
     };
-    usize::try_from(count).map_err(|_| Error::Stopped(crate::Stop::Memory))
+    usize::try_from(count).map_err(|_| Error::Stopped(Stop::Memory))
 }
 
 /// The first digits of a number to some base, rounded as the context says, and the direction. Without a
@@ -109,7 +109,11 @@ pub fn to_text(
             return Ok((plain("nan".into()), Equal));
         }
         Kind::Infinite => return Ok((plain("inf".into()), Equal)),
-        Kind::Zero => return Ok((plain("0".repeat(count)), Equal)),
+        Kind::Zero => {
+            let (mut places, _room) = c.limits.plain_list(count)?;
+            places.resize(count, 0);
+            return Ok((plain(in_letters(places, base)?), Equal));
+        }
         Kind::Regular => {}
     }
     let bits_each = f64::from(base).log2();
@@ -155,14 +159,14 @@ fn quick_places(
     let (power, twos) = power_of(base, before.saturating_abs(), size, c)?;
     let twos = if before < 0 { twos } else { -twos };
     let x_part = Part { exponent: x.exponent.saturating_add(twos), ..x };
-    let number = Approximation::from_part(x_part, size)?;
-    let fraction = match before {
+    let number = Approximation::from_part(x_part, size, c)?;
+    let mut fraction = match before {
         0 => number,
         1.. => number.divided_by(&power, size, c)?,
         _ => number.times(&power, size, c)?,
     };
-    let Some((mut digits, error)) = fraction.into_fraction() else { return Ok(None) };
-    let found = fraction_places(digits.get_mut(), error, base, count, &c.limits)?;
+    let Some((digits, error)) = fraction.as_fraction() else { return Ok(None) };
+    let found = fraction_places(digits, error, base, count, &c.limits)?;
     let Some(Places { mut places, rest, error }) = found.filter(|found| found.rest > 0) else {
         return Ok(None);
     };
@@ -195,14 +199,14 @@ fn quick_places(
 fn places_of(x: Part<'_>, base: u8, count: usize, mut before: i64, c: &Context) -> Result<Rounded> {
     // A wrong guess shows below, because then there are too many or too few digits.
     let bits_each = f64::from(base).log2();
-    let mut size = digits_for((count as f64 * bits_each) as u64 + 80);
+    let mut size = digits_for(((count as f64 * bits_each) as u64).saturating_add(80));
     let shrinks = direction(false, x.is_negative);
     loop {
         c.limits.check()?;
-        match scaled_to_whole(x, base, count as i64 - before, size, c)? {
+        match scaled_to_whole(x, base, (count as i64).saturating_sub(before), size, c)? {
             Scaled::Uncertain => {}
             Scaled::BelowOne(zeros) => before -= 1 + (zeros as f64 / bits_each) as i64,
-            Scaled::Whole(whole, direction) => {
+            Scaled::Whole(whole, _room, direction) => {
                 let mut places = to_radix(&whole, base, &c.limits)?;
                 let is_power = places[0] == 1 && places[1..].iter().all(|&place| place == 0);
                 if places.len() == count + 1 && is_power {
@@ -227,7 +231,18 @@ enum Scaled {
     Uncertain,
     /// It is below one, with so many zeros after the point.
     BelowOne(i64),
-    Whole(Vec<u64>, Ordering),
+    /// Its digits, their memory, and the direction.
+    Whole(Vec<u64>, Room, Ordering),
+}
+
+impl Scaled {
+    /// From a number that was rounded to a whole one.
+    fn whole(x: Float, direction: Ordering, c: &mut Context) -> Result<Scaled> {
+        // There is one list more than this counts for only as long as it takes to copy it.
+        let room = c.limits.room(8 * x.digits().len())?;
+        let ((_, digits), _) = to_integer(&x, c)?;
+        Ok(Scaled::Whole(digits, room, direction))
+    }
 }
 
 /// x * base^power as a whole number, from the first `size` digits of the power.
@@ -235,15 +250,14 @@ fn scaled_to_whole(x: Part<'_>, base: u8, power: i64, size: usize, c: &Context) 
     let (factor, twos) = power_of(base, power, size, c)?;
     let x = Part { exponent: x.exponent.saturating_add(twos), ..x };
     // A number rounded to as many bits as it has before the point is a whole number.
-    let mut inner = Context::new(64 * size as u64)?;
-    inner.exponents = ExponentRange::WIDEST;
-    inner.limits = c.limits.clone();
+    let mut inner = c.inner((size as u64).saturating_mul(64))?;
     let mut whole = Float::default();
     if power < 0 && factor.is_exact() {
         // Everything is exact, so the remainder tells whether anything was cut off.
         inner.rounding = Round::Zero;
         let mut quotient = Float::default();
         let direction = divide_parts(&mut quotient, x, factor.part(), &mut inner)?;
+        let _room = c.limits.room(8 * quotient.digits().len())?;
         let Part { is_negative, exponent, digits } = quotient.part();
         if exponent < 1 {
             return Ok(Scaled::BelowOne(-exponent));
@@ -251,10 +265,10 @@ fn scaled_to_whole(x: Part<'_>, base: u8, power: i64, size: usize, c: &Context) 
         (inner.precision, inner.rounding) = (exponent.unsigned_abs(), c.rounding);
         let raw = Raw { is_negative, exponent, digits, is_more: direction != Equal };
         let direction = inner.finish(&mut whole, raw)?;
-        return Ok(Scaled::Whole(to_integer(&whole, &mut inner)?.0.1, direction));
+        return Scaled::whole(whole, direction, &mut inner);
     }
     let is_exact = factor.is_exact() && power >= 0;
-    let number = Approximation::from_part(x, if is_exact { x.digits.len() } else { size })?;
+    let number = Approximation::from_part(x, if is_exact { x.digits.len() } else { size }, c)?;
     let scaled = if is_exact {
         number.times(&factor, x.digits.len() + factor.part().digits.len(), c)?
     } else if power >= 0 {
@@ -270,7 +284,7 @@ fn scaled_to_whole(x: Part<'_>, base: u8, power: i64, size: usize, c: &Context) 
     let Some(direction) = inner.round_if_certain(&mut whole, &scaled)? else {
         return Ok(Scaled::Uncertain);
     };
-    Ok(Scaled::Whole(to_integer(&whole, &mut inner)?.0.1, direction))
+    Scaled::whole(whole, direction, &mut inner)
 }
 
 /// base^|power| without its factors of two, and the exponent of two that belongs to base^power.
@@ -290,9 +304,7 @@ fn power_of(base: u8, power: i64, size: usize, c: &Context) -> Result<(Approxima
 /// assert_eq!((text.digits.as_str(), text.exponent), ("1", 0));
 /// ```
 pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
-    let mut inner = Context::new(x.precision)?;
-    inner.exponents = ExponentRange::WIDEST;
-    inner.limits = c.limits.clone();
+    let mut inner = c.inner(x.precision)?;
     let mut try_count = |count: usize| -> Result<Option<Text>> {
         // Below a power of two, numbers are twice as dense as above. So the nearest text can be too far
         // down although a text farther up is still close enough.
@@ -301,7 +313,7 @@ pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
             let (text, _) = to_text(x, base, Some(count), &mut inner)?;
             inner.rounding = Round::Nearest;
             let mut back = Float::default();
-            text.parsed(base).round(&mut back, &mut inner)?;
+            text.parsed(base, &inner.limits)?.round(&mut back, &mut inner)?;
             if back == *x {
                 return Ok(Some(text));
             }
@@ -310,7 +322,7 @@ pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
     };
     let mut enough = digits_needed(x.precision, base)?;
     if !x.is_regular() {
-        return Ok(to_text(x, base, Some(1), &mut Context::new(x.precision)?)?.0);
+        return Ok(to_text(x, base, Some(1), &mut c.inner(x.precision)?)?.0);
     }
     let (mut best, mut too_few, mut step) = (None, 0, 1);
     // Most numbers need nearly all digits, so the steps from there are small at first.
@@ -331,20 +343,17 @@ pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
 }
 
 impl Text {
-    fn parsed(&self, base: u8) -> Parsed {
+    fn parsed(&self, base: u8, limits: &Limits) -> Result<Parsed> {
         let table = if base <= 36 { &LOWER_PLACES } else { &MIXED_PLACES };
-        let places = self.digits.bytes().map(|letter| table[usize::from(letter)]).collect();
-        let kind = Kind::Regular;
-        Parsed {
-            is_negative: self.is_negative,
-            base,
-            kind,
-            places,
-            exponent: self.exponent,
-            twos: 0,
-        }
+        let mut places = limits.list(self.digits.len())?;
+        places.extend(self.digits.bytes().map(|letter| table[usize::from(letter)]));
+        let Text { is_negative, exponent, .. } = *self;
+        Ok(Parsed { is_negative, base, kind: Kind::Regular, places, exponent, twos: 0 })
     }
 }
+
+/// A text of this length is not searched for the end of the number first.
+const SHORT_TEXT: usize = 1 << 12;
 
 /// What a text says before it becomes a number.
 struct Parsed {
@@ -352,7 +361,7 @@ struct Parsed {
     base: u8,
     kind: Kind,
     /// The digits without zeros at both ends, as 0.places * base^exponent * 2^twos.
-    places: Vec<u8>,
+    places: Memory<u8>,
     exponent: i64,
     twos: i64,
 }
@@ -390,7 +399,7 @@ pub fn from_text_start(text: &str, base: u8, c: &mut Context) -> Result<(Float, 
         check_base(base)?;
     }
     let mut out = Float::default();
-    let Some((parsed, used)) = parse(text.as_bytes(), base) else {
+    let Some((parsed, used)) = parse(text.as_bytes(), base, &c.limits)? else {
         let direction = c.zero(&mut out, false, Equal);
         return Ok((out, direction, 0));
     };
@@ -408,24 +417,30 @@ fn starts_with(text: &[u8], word: &str) -> bool {
     text.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word.as_bytes()))
 }
 
-fn parse(text: &[u8], base: u8) -> Option<(Parsed, usize)> {
+fn parse(text: &[u8], base: u8, limits: &Limits) -> Result<Option<(Parsed, usize)>> {
     let is_space = |letter: &&u8| matches!(letter, b' ' | b'\t'..=b'\r');
     let mut at = text.iter().take_while(is_space).count();
     let is_negative = text.get(at) == Some(&b'-');
     at += usize::from(matches!(text.get(at), Some(b'-' | b'+')));
     let rest = &text[at..];
     if let Some((kind, used)) = parse_word(rest, base) {
-        let parsed = Parsed { is_negative, base, kind, places: Vec::new(), exponent: 0, twos: 0 };
-        return Some((parsed, at + used));
+        let places = limits.list(0)?;
+        let parsed = Parsed { is_negative, base, kind, places, exponent: 0, twos: 0 };
+        return Ok(Some((parsed, at + used)));
     }
     let prefixed = [("0x", 16), ("0b", 2)]
         .into_iter()
         .find(|&(prefix, own)| (base == 0 || base == own) && starts_with(rest, prefix));
     // A prefix without a digit after it is the number 0, followed by a letter.
-    let with_prefix = prefixed.and_then(|(_, own)| Some((own, 2, parse_places(&rest[2..], own)?)));
-    let plain = if base == 0 { prefixed.map_or(10, |(_, own)| own) } else { base };
-    let (base, skipped, (places, point, used)) =
-        with_prefix.or_else(|| Some((plain, 0, parse_places(rest, plain)?)))?;
+    let mut found = None;
+    if let Some((_, own)) = prefixed {
+        found = parse_places(&rest[2..], own, limits)?.map(|found| (own, 2, found));
+    }
+    if found.is_none() {
+        let plain = if base == 0 { prefixed.map_or(10, |(_, own)| own) } else { base };
+        found = parse_places(rest, plain, limits)?.map(|found| (plain, 0, found));
+    }
+    let Some((base, skipped, (places, point, used))) = found else { return Ok(None) };
     let mut parsed =
         Parsed { is_negative, base, kind: Kind::Zero, places, exponent: point, twos: 0 };
     at += skipped + used;
@@ -439,7 +454,7 @@ fn parse(text: &[u8], base: u8) -> Option<(Parsed, usize)> {
     if !parsed.places.is_empty() {
         parsed.kind = Kind::Regular;
     }
-    Some((parsed, at))
+    Ok(Some((parsed, at)))
 }
 
 /// NaN or infinity, and its length.
@@ -488,8 +503,17 @@ fn read_blocks(places: &mut [u8], text: &[u8], base: u8) -> usize {
 }
 
 /// The digits with at most one point, how many of them are before it, and how many letters that were.
-fn parse_places(text: &[u8], base: u8) -> Option<(Vec<u8>, i64, usize)> {
+type Digits = (Memory<u8>, i64, usize);
+
+/// Finds the digits at the start of a text.
+fn parse_places(text: &[u8], base: u8, limits: &Limits) -> Result<Option<Digits>> {
     let table = if base <= 36 { &LOWER_PLACES } else { &MIXED_PLACES };
+    let mut text = text;
+    if text.len() > SHORT_TEXT {
+        // This may be a file with many numbers. Each of them should only take as much memory as it needs.
+        let is_own = |letter: &u8| *letter == b'.' || table[usize::from(*letter)] < base;
+        text = &text[..text.iter().position(|letter| !is_own(letter)).unwrap_or(text.len())];
+    }
     // Turns letters into places as long as they are some, and counts them.
     let read = |places: &mut [u8], text: &[u8]| {
         let mut count = if base <= 10 { read_blocks(places, text, base) } else { 0 };
@@ -502,7 +526,8 @@ fn parse_places(text: &[u8], base: u8) -> Option<(Vec<u8>, i64, usize)> {
         }
         count
     };
-    let mut places = vec![0; text.len()];
+    let mut places = limits.list(text.len())?;
+    places.resize(text.len(), 0);
     let before = read(&mut places, text);
     let (mut count, mut used) = (before, before);
     if text.get(before) == Some(&b'.') {
@@ -510,7 +535,7 @@ fn parse_places(text: &[u8], base: u8) -> Option<(Vec<u8>, i64, usize)> {
         used = count + 1;
     }
     places.truncate(count);
-    (count > 0).then_some((places, before as i64, used))
+    Ok((count > 0).then_some((places, before as i64, used)))
 }
 
 impl Parsed {
@@ -565,11 +590,12 @@ impl Parsed {
                 let exponent = twos.saturating_sub(part.exponent - 64 * part.digits.len() as i64);
                 return divide_whole(out, &whole, part.digits, exponent, is_negative, c);
             }
+            let _room = c.limits.room(8 * whole.len())?;
             let number = Float::from_digits(is_negative, &whole, twos)?;
             if factor.is_exact() {
                 return multiply_parts(out, number.part(), part, c);
             }
-            let number = Approximation::from_part(number.part(), size)?;
+            let number = Approximation::from_part(number.part(), size, c)?;
             let x = if power < 0 {
                 number.divided_by(&factor, size, c)?
             } else {

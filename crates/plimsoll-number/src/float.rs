@@ -1,7 +1,7 @@
 //! The number itself.
 
 use crate::context::no_precision;
-use plimsoll_base::{Error, Result, Stop};
+use plimsoll_base::{Limits, Result};
 
 /// A binary floating-point number of a fixed precision, or an infinity, or NaN.
 ///
@@ -53,12 +53,6 @@ pub(crate) fn digits_for(bits: u64) -> usize {
     usize::try_from(bits.div_ceil(64)).unwrap_or(usize::MAX)
 }
 
-/// Makes room, or says that there is not enough memory.
-#[inline]
-pub(crate) fn reserve(list: &mut Vec<u64>, count: usize) -> Result<()> {
-    list.try_reserve_exact(count).map_err(|_| Error::Stopped(Stop::Memory))
-}
-
 impl Default for Digits {
     /// None at all.
     #[inline]
@@ -86,13 +80,13 @@ impl Digits {
 
     /// Room for so many digits, which keep any value that they had.
     #[inline(always)]
-    pub(crate) fn prepare(&mut self, count: usize) -> Result<&mut [u64]> {
+    pub(crate) fn prepare(&mut self, count: usize, limits: &Limits) -> Result<&mut [u64]> {
         if count <= INLINE {
             if !matches!(self, Digits::Here(..)) {
                 *self = Digits::default();
             }
         } else {
-            self.prepare_list(count)?;
+            self.prepare_list(count, limits)?;
         }
         match self {
             Digits::Here(old, digits) => {
@@ -103,7 +97,7 @@ impl Digits {
         }
     }
 
-    fn prepare_list(&mut self, count: usize) -> Result<()> {
+    fn prepare_list(&mut self, count: usize, limits: &Limits) -> Result<()> {
         if !matches!(self, Digits::There(..)) {
             *self = Digits::There(Vec::new());
         }
@@ -111,7 +105,7 @@ impl Digits {
             && digits.len() != count
         {
             digits.clear();
-            reserve(digits, count)?;
+            limits.reserve(digits, count)?;
             digits.resize(count, 0);
         }
         Ok(())
@@ -185,7 +179,8 @@ impl Float {
         let Some(&top) = digits.last() else { return Ok(Float::zero(is_negative)) };
         let mut result = Float::default();
         let shift = top.leading_zeros();
-        plimsoll_digits::shift_left(result.digits.prepare(digits.len())?, digits, shift);
+        let to = result.digits.prepare(digits.len(), &Limits::none())?;
+        plimsoll_digits::shift_left(to, digits, shift);
         let bits = 64 * digits.len() as u64;
         result.precision = bits;
         result.exponent = exponent.saturating_add_unsigned(bits - u64::from(shift));
@@ -283,6 +278,16 @@ impl Float {
         self
     }
 
+    /// A copy, if there is enough memory for it.
+    pub(crate) fn copy(&self, limits: &Limits) -> Result<Float> {
+        let mut out = Float::special(self.kind, self.is_negative, self.precision);
+        out.exponent = self.exponent;
+        if self.is_regular() {
+            out.prepare(self.precision, limits)?.copy_from_slice(self.digits());
+        }
+        Ok(out)
+    }
+
     #[inline(always)]
     pub(crate) fn part(&self) -> Part<'_> {
         Part { is_negative: self.is_negative, exponent: self.exponent, digits: self.digits.get() }
@@ -290,12 +295,12 @@ impl Float {
 
     /// Room for the digits of a regular number of this precision.
     #[inline(always)]
-    pub(crate) fn prepare(&mut self, precision: u64) -> Result<&mut [u64]> {
+    pub(crate) fn prepare(&mut self, precision: u64, limits: &Limits) -> Result<&mut [u64]> {
         if precision == 0 {
             return Err(no_precision());
         }
         self.precision = precision;
-        self.digits.prepare(digits_for(precision))
+        self.digits.prepare(digits_for(precision), limits)
     }
 
     /// Turns this into something without digits.

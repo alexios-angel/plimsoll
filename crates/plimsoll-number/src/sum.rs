@@ -5,10 +5,10 @@
 //! numbers are sorted, and only as many of them are added as matter.
 
 use crate::context::Context;
-use crate::float::{Float, INLINE, Kind, Part, digits_for, reserve};
-use crate::multiply::Product;
+use crate::float::{Float, INLINE, Kind, Part, digits_for};
+use crate::multiply::exact_product;
 use crate::short::{digits_of, move_up, product, shift_up, with_count};
-use plimsoll_base::Result;
+use plimsoll_base::{Error, Limits, Memory, Result};
 use std::cmp::Ordering::{self, Equal};
 
 /// The sum of a list, rounded only once, and the direction.
@@ -37,9 +37,15 @@ pub fn sum(list: &[Float], c: &mut Context) -> Result<(Float, Ordering)> {
         let direction = lanes.round(&mut out, c)?;
         return Ok((out, direction));
     }
-    let terms = list.iter().filter(|x| x.is_regular()).map(|x| Term::from(x.part())).collect();
-    let direction = sum_terms(&mut out, terms, c)?;
+    let direction = sorted_sum(&mut out, list, c)?;
     Ok((out, direction))
+}
+
+/// The sum of a list whose regular numbers may differ in size as much as they like.
+fn sorted_sum(out: &mut Float, list: &[Float], c: &mut Context) -> Result<Ordering> {
+    let (mut terms, _room) = c.limits.plain_list(list.len())?;
+    terms.extend(list.iter().filter(|x| x.is_regular()).map(|x| Term::from(x.part())));
+    sum_terms(out, terms, c)
 }
 
 /// The sum of all `a[i] * b[i]`, rounded only once, and the direction. The lists have the same length.
@@ -53,7 +59,7 @@ pub fn sum(list: &[Float], c: &mut Context) -> Result<(Float, Ordering)> {
 /// ```
 pub fn dot(a: &[Float], b: &[Float], c: &mut Context) -> Result<(Float, Ordering)> {
     if a.len() != b.len() {
-        return Err(plimsoll_base::Error::invalid("the two lists have different lengths"));
+        return Err(Error::invalid("the two lists have different lengths"));
     }
     let mut out = Float::default();
     let mut seen = Seen::default();
@@ -78,12 +84,25 @@ pub fn dot(a: &[Float], b: &[Float], c: &mut Context) -> Result<(Float, Ordering
         let direction = lanes.round(&mut out, c)?;
         return Ok((out, direction));
     }
-    let pairs = a.iter().zip(b).filter(|(a, b)| a.is_regular() && b.is_regular());
-    let products: Vec<Product> =
-        pairs.map(|(a, b)| Product::new(a.part(), b.part(), c)).collect::<Result<_>>()?;
-    let direction =
-        sum_terms(&mut out, products.iter().map(|x| Term::from(x.part())).collect(), c)?;
+    let direction = sorted_dot(&mut out, a, b, c)?;
     Ok((out, direction))
+}
+
+/// The same for the sum of the products.
+fn sorted_dot(out: &mut Float, a: &[Float], b: &[Float], c: &mut Context) -> Result<Ordering> {
+    // The digits of all products are in one list.
+    let length = |(a, b): (&Float, &Float)| a.digits().len() + b.digits().len();
+    let pairs = || a.iter().zip(b).filter(|(a, b)| a.is_regular() && b.is_regular());
+    let mut digits = c.limits.zeros(pairs().map(length).sum())?;
+    let mut left = &mut digits[..];
+    let (mut terms, _room) = c.limits.plain_list(a.len())?;
+    for (a, b) in pairs() {
+        c.limits.check()?;
+        let (digits, others) = std::mem::take(&mut left).split_at_mut(length((a, b)));
+        left = others;
+        terms.push(Term::from(exact_product(digits, a.part(), b.part(), c)?));
+    }
+    sum_terms(out, terms, c)
 }
 
 /// What kind of number a product is.
@@ -347,7 +366,7 @@ fn sum_terms(out: &mut Float, mut list: Vec<Term<'_>>, c: &mut Context) -> Resul
         let (group, rest) = left.split_at(group_length(left, margin));
         left = rest;
         c.limits.check()?;
-        let group = Group::new(group, spread)?;
+        let group = Group::new(group, spread, &c.limits)?;
         if group.digits.iter().all(|&digit| digit == 0) {
             continue;
         }
@@ -379,21 +398,20 @@ fn group_length(list: &[Term<'_>], margin: i128) -> usize {
 struct Group {
     is_negative: bool,
     exponent: i128,
-    digits: Vec<u64>,
+    digits: Memory<u64>,
 }
 
 impl Group {
     /// Adds numbers of which the first has the largest exponent. `spread` is how many bits their number
     /// has.
-    fn new(list: &[Term<'_>], spread: i128) -> Result<Group> {
+    fn new(list: &[Term<'_>], spread: i128, limits: &Limits) -> Result<Group> {
         let highest = list.first().map_or(0, |term| term.exponent) + spread + 1;
         let lowest = list.iter().map(Term::bottom).min().unwrap_or(0);
         let count = usize::try_from(highest.abs_diff(lowest).div_ceil(64)).unwrap_or(usize::MAX);
-        let mut digits = Vec::new();
-        reserve(&mut digits, count)?;
         // The sum is kept modulo 2^64n, where a negative number has its highest bit set.
-        digits.resize(count, 0);
-        let mut moved = Vec::new();
+        let mut digits = limits.zeros(count)?;
+        let longest = list.iter().map(|term| term.digits.len()).max().unwrap_or(0);
+        let mut moved = limits.list(longest + 1)?;
         for term in list {
             let place = term.bottom().abs_diff(lowest);
             let (skip, shift) = ((place / 64) as usize, (place % 64) as u32);
@@ -449,21 +467,14 @@ mod tests {
             let mut c = Context::new(1 + random.below(1100) as u64).unwrap();
             c.rounding = Round::ALL[i % 5];
             let mut general = c.clone();
-            let terms = list.iter().map(|x| Term::from(x.part())).collect();
             let mut slow = Float::default();
-            let expected = sum_terms(&mut slow, terms, &mut general).unwrap();
+            let expected = sorted_sum(&mut slow, &list, &mut general).unwrap();
             let (fast, direction) = sum(&list, &mut c).unwrap();
             assert_eq!((direction, c.flags), (expected, general.flags), "{list:?}");
             assert_eq!((&fast, fast.is_negative), (&slow, slow.is_negative), "{list:?}");
 
             let factors: Vec<Float> = list.iter().map(|_| number(&mut random, digits)).collect();
-            let products: Vec<Product> = list
-                .iter()
-                .zip(&factors)
-                .map(|(a, b)| Product::new(a.part(), b.part(), &c).unwrap())
-                .collect();
-            let terms = products.iter().map(|x| Term::from(x.part())).collect();
-            let expected = sum_terms(&mut slow, terms, &mut general).unwrap();
+            let expected = sorted_dot(&mut slow, &list, &factors, &mut general).unwrap();
             let (fast, direction) = dot(&list, &factors, &mut c).unwrap();
             assert_eq!((direction, c.flags), (expected, general.flags), "{list:?} {factors:?}");
             assert_eq!((&fast, fast.is_negative), (&slow, slow.is_negative), "{list:?}");

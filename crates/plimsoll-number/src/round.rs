@@ -53,7 +53,7 @@ impl Context {
         out.is_negative = raw.is_negative;
         // A sum of products may have an exponent at the very end of a word, far outside of every range.
         out.exponent = raw.exponent.saturating_sub(64 * zeros as i64 + i64::from(shift));
-        let to = out.prepare(self.precision)?;
+        let to = out.prepare(self.precision, &self.limits)?;
         let unused = to.len() - digits_for(kept);
         let (low, to) = to.split_at_mut(unused);
         if !low.is_empty() {
@@ -150,7 +150,7 @@ impl Context {
 
     /// The largest number that the context allows.
     pub(crate) fn largest(&self, out: &mut Float, is_negative: bool) -> Result<()> {
-        let digits = out.prepare(self.precision)?;
+        let digits = out.prepare(self.precision, &self.limits)?;
         digits.fill(u64::MAX);
         if let Some(low) = digits.first_mut() {
             *low <<= unused_bits(self.precision);
@@ -173,7 +173,7 @@ impl Context {
         is_negative: bool,
         exponent: i64,
     ) -> Result<()> {
-        let digits = out.prepare(self.precision)?;
+        let digits = out.prepare(self.precision, &self.limits)?;
         digits.fill(0);
         if let Some(top) = digits.last_mut() {
             *top = 1 << 63;
@@ -326,11 +326,12 @@ pub fn subnormalize(x: &Float, direction: Ordering, c: &mut Context) -> Result<(
     let kept = x.exponent.saturating_sub(c.exponents.min()).saturating_add(1);
     if x.kind != Kind::Regular || kept < 1 || kept as u64 >= x.precision {
         c.flags.inexact |= direction != Equal;
-        return Ok((x.clone(), direction));
+        return Ok((x.copy(&c.limits)?, direction));
     }
     c.flags.underflow = true;
     // The true value lies beside x, so round that one. Then no number is rounded twice.
-    let mut digits = vec![0];
+    let mut digits = c.limits.list(x.digits().len() + 1)?;
+    digits.push(0);
     digits.extend_from_slice(x.digits());
     let is_smaller = direction == self::direction(true, x.is_negative);
     if is_smaller {
@@ -361,7 +362,7 @@ pub fn subnormalize(x: &Float, direction: Ordering, c: &mut Context) -> Result<(
 /// assert!(x.is_infinite() && direction.is_gt() && c.flags.overflow);
 /// ```
 pub fn check_range(x: &Float, direction: Ordering, c: &mut Context) -> Result<(Float, Ordering)> {
-    let mut out = x.clone();
+    let mut out = x.copy(&c.limits)?;
     let direction = if x.is_regular() {
         let precision = std::mem::replace(&mut c.precision, x.precision);
         let direction = c.check_range(&mut out, direction);

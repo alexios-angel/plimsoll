@@ -4,7 +4,7 @@ use crate::context::{Context, ExponentRange, Round};
 use crate::float::{Float, Kind, Part};
 use crate::round::direction;
 use crate::short::{Long, shift_down};
-use plimsoll_base::{Error, Result};
+use plimsoll_base::{Error, Limits, Result};
 use std::cmp::Ordering::{self, Equal};
 
 /// The same number, rounded to the precision of the context, and the direction.
@@ -134,7 +134,7 @@ pub fn with_exponent(x: &Float, exponent: i64, c: &Context) -> Result<Float> {
     if !x.is_regular() || exponent < c.exponents.min() || exponent > c.exponents.max() {
         return Err(Error::invalid(format!("this number can't have the exponent {exponent}")));
     }
-    Ok(Float { exponent, ..x.clone() })
+    Ok(Float { exponent, ..x.copy(&c.limits)? })
 }
 
 /// A number from 1/2 to 1 and an exponent that give `x` together, and the direction of the rounding. The
@@ -252,12 +252,12 @@ pub fn to_integer_to(out: &mut Integer, x: &Float, c: &mut Context) -> Result<Or
     // How many bits are after the point.
     let after = 64 * digits.len() as i64 - exponent;
     if after <= 0 {
-        move_up(whole, digits, after.unsigned_abs())?;
+        move_up(whole, digits, after.unsigned_abs(), &c.limits)?;
         *is_negative = x.is_negative;
         return Ok(Equal);
     }
     let after = after.unsigned_abs();
-    move_down(whole, digits, after)?;
+    move_down(whole, digits, after, &c.limits)?;
     let (is_half, is_more) = first_bit_below(digits, after);
     if !is_half && !is_more {
         *is_negative = x.is_negative;
@@ -269,7 +269,7 @@ pub fn to_integer_to(out: &mut Integer, x: &Float, c: &mut Context) -> Result<Or
         is_half && (is_more || is_odd)
     });
     if grows && plimsoll_digits::add_one(whole) {
-        crate::float::reserve(whole, 1)?;
+        c.limits.reserve(whole, 1)?;
         whole.push(1);
     }
     *is_negative = x.is_negative && !whole.is_empty();
@@ -277,10 +277,10 @@ pub fn to_integer_to(out: &mut Integer, x: &Float, c: &mut Context) -> Result<Or
 }
 
 /// `digits / 2^bits` without what comes after the point, into an empty list.
-fn move_down(out: &mut Vec<u64>, digits: &[u64], bits: u64) -> Result<()> {
+fn move_down(out: &mut Vec<u64>, digits: &[u64], bits: u64, limits: &Limits) -> Result<()> {
     let skip = usize::try_from(bits / 64).unwrap_or(usize::MAX);
     let Some(digits @ [.., top]) = digits.get(skip..) else { return Ok(()) };
-    crate::float::reserve(out, digits.len())?;
+    limits.reserve(out, digits.len())?;
     let shift = (bits % 64) as u32;
     out.extend(digits.windows(2).map(|pair| shift_down(pair[1], pair[0], shift)));
     out.push(top >> shift);
@@ -289,9 +289,9 @@ fn move_down(out: &mut Vec<u64>, digits: &[u64], bits: u64) -> Result<()> {
 }
 
 /// `digits * 2^bits`, into an empty list.
-fn move_up(out: &mut Vec<u64>, digits: &[u64], bits: u64) -> Result<()> {
+fn move_up(out: &mut Vec<u64>, digits: &[u64], bits: u64, limits: &Limits) -> Result<()> {
     let zeros = usize::try_from(bits / 64).unwrap_or(usize::MAX);
-    crate::float::reserve(out, zeros.saturating_add(digits.len() + 1))?;
+    limits.reserve(out, zeros.saturating_add(digits.len() + 1))?;
     out.resize(zeros + digits.len(), 0);
     let top = plimsoll_digits::shift_left(&mut out[zeros..], digits, (bits % 64) as u32);
     out.push(top);
@@ -326,7 +326,9 @@ pub fn to_integer_and_exponent(x: &Float, c: &mut Context) -> Result<(Integer, i
     if x.is_zero() {
         return Ok(((false, Vec::new()), c.exponents.min()));
     }
-    let mut digits = x.digits().to_vec();
+    let mut digits = Vec::new();
+    c.limits.reserve(&mut digits, x.digits().len())?;
+    digits.extend_from_slice(x.digits());
     plimsoll_digits::shift_right(&mut digits, crate::round::unused_bits(x.precision));
     Ok(((x.is_negative, digits), x.exponent - x.precision as i64))
 }
@@ -423,14 +425,15 @@ pub fn to_fraction_to(out: &mut Ratio, x: &Float, c: &mut Context) -> Result<()>
     if after <= zeros as i64 {
         // It is a whole number.
         if after < 0 {
-            move_up(above, digits, after.unsigned_abs())?;
+            move_up(above, digits, after.unsigned_abs(), &c.limits)?;
         } else {
-            move_down(above, digits, after.unsigned_abs())?;
+            move_down(above, digits, after.unsigned_abs(), &c.limits)?;
         }
     } else {
-        move_down(above, digits, zeros)?;
+        move_down(above, digits, zeros, &c.limits)?;
+        let _room = c.limits.room(8 * above.len())?;
         below.clear();
-        move_up(below, &[1], after.unsigned_abs() - zeros)?;
+        move_up(below, &[1], after.unsigned_abs() - zeros, &c.limits)?;
     }
     *is_negative = x.is_negative;
     Ok(())
@@ -473,7 +476,9 @@ macro_rules! to_small {
         /// ```
         #[must_use]
         pub fn $fits(x: &Float, c: &Context) -> bool {
-            whole_number(x, &mut c.clone()).is_some_and(|whole| <$kind>::try_from(whole).is_ok())
+            let Ok(mut inner) = c.inner(1) else { return false };
+            inner.rounding = c.rounding;
+            whole_number(x, &mut inner).is_some_and(|whole| <$kind>::try_from(whole).is_ok())
         }
     )* };
 }
@@ -558,7 +563,7 @@ pub fn from_f64_to(out: &mut Float, x: f64, c: &mut Context) -> Result<Ordering>
         let x = Long { is_negative, exponent, digits: [digit], next: 0, is_more: false };
         return c.finish_short(out, x);
     }
-    if let Some((top, low)) = out.prepare(c.precision)?.split_last_mut() {
+    if let Some((top, low)) = out.prepare(c.precision, &c.limits)?.split_last_mut() {
         *top = digit;
         low.fill(0);
     }

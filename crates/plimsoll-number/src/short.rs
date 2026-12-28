@@ -84,7 +84,7 @@ impl Context {
         }
         let direction = if is_exact { Equal } else { direction(grows, is_negative) };
         if N > INLINE {
-            out.prepare(self.precision)?.copy_from_slice(&digits);
+            out.prepare(self.precision, &self.limits)?.copy_from_slice(&digits);
         } else if let Digits::Here(count, all) = &mut out.digits {
             *count = N as u8;
             all[..N].copy_from_slice(&digits);
@@ -246,7 +246,7 @@ pub(crate) fn round<const N: usize>(
     }
     let exponent = exponent - i64::from(shift);
     if N > INLINE
-        && let Some(to) = out.prepare(c.precision)?.first_chunk_mut::<N>()
+        && let Some(to) = out.prepare(c.precision, &c.limits)?.first_chunk_mut::<N>()
     {
         move_up(to, top, below, shift);
         (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);

@@ -5,7 +5,7 @@ use crate::context::Context;
 use crate::float::{Float, INLINE, Kind, Part, digits_for};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
-use plimsoll_base::Result;
+use plimsoll_base::{Memory, Result};
 use std::cmp::Ordering::{self, Equal};
 
 /// `a * b`, and the direction in which it was rounded.
@@ -237,15 +237,12 @@ pub(crate) fn fused_any(
             special_product(&mut product, a, b, c);
             c.flags = flags;
         }
-        let z = Float { is_negative: z_is_negative, ..z.clone() };
-        return crate::add::add_to(out, &product, &z, c);
+        return crate::add::add_any(out, &product, z, z_is_negative, c);
     }
     let (a, b, z) = (a.part(), b.part(), Part { is_negative: z_is_negative, ..z.part() });
     let mut here = [0; HERE];
     if let Some(digits) = here.get_mut(..a.digits.len() + b.digits.len()) {
-        product_digits(digits, a, b, c)?;
-        let exponent = a.exponent + b.exponent - normalize(digits);
-        return add_parts(out, Part { is_negative, exponent, digits }, z, c);
+        return add_parts(out, exact_product(digits, a, b, c)?, z, c);
     }
     if let Some(direction) = fused_upper(out, a, b, z, c)? {
         return Ok(direction);
@@ -308,18 +305,28 @@ fn normalize(digits: &mut [u64]) -> i64 {
     1
 }
 
-/// The exact product of two regular numbers.
+/// The exact product of two regular numbers, in a list that has as many digits as both together.
+pub(crate) fn exact_product<'a>(
+    digits: &'a mut [u64],
+    a: Part<'_>,
+    b: Part<'_>,
+    c: &Context,
+) -> Result<Part<'a>> {
+    product_digits(digits, a, b, c)?;
+    let exponent = a.exponent + b.exponent - normalize(digits);
+    Ok(Part { is_negative: a.is_negative != b.is_negative, exponent, digits })
+}
+
+/// A product with a list of its own.
 pub(crate) struct Product {
     is_negative: bool,
     exponent: i64,
-    digits: Vec<u64>,
+    digits: Memory<u64>,
 }
 
 impl Product {
     pub(crate) fn new(a: Part<'_>, b: Part<'_>, c: &Context) -> Result<Product> {
-        let mut digits = Vec::new();
-        crate::float::reserve(&mut digits, a.digits.len() + b.digits.len())?;
-        digits.resize(a.digits.len() + b.digits.len(), 0);
+        let mut digits = c.limits.zeros(a.digits.len() + b.digits.len())?;
         product_digits(&mut digits, a, b, c)?;
         Ok(Product::normal(a, b, digits))
     }
@@ -327,15 +334,13 @@ impl Product {
     /// The upper half of a product of numbers with the same length n. It is too small by less than 2 * n units of its
     /// second digit.
     fn upper(a: Part<'_>, b: Part<'_>, c: &Context) -> Result<Product> {
-        let mut digits = Vec::new();
-        crate::float::reserve(&mut digits, a.digits.len() + 2)?;
-        digits.resize(a.digits.len() + 2, 0);
+        let mut digits = c.limits.zeros(a.digits.len() + 2)?;
         upper_digits(&mut digits, a, b, c)?;
         Ok(Product::normal(a, b, digits))
     }
 
     /// Moves the digits up if their highest bit is 0.
-    fn normal(a: Part<'_>, b: Part<'_>, mut digits: Vec<u64>) -> Product {
+    fn normal(a: Part<'_>, b: Part<'_>, mut digits: Memory<u64>) -> Product {
         let exponent = a.exponent + b.exponent - normalize(&mut digits);
         Product { is_negative: a.is_negative != b.is_negative, exponent, digits }
     }
@@ -433,7 +438,7 @@ fn special_kind(a: &Float, b: &Float) -> Float {
 pub(crate) mod tests {
     use super::*;
     use crate::context::Round;
-    use plimsoll_base::Random;
+    use plimsoll_base::{Limits, Random};
 
     /// A number of `count` digits, most of which are often all 0 or all 1. The product of two of those is very
     /// close to a number of the same precision, or to halfway between two.
@@ -446,7 +451,7 @@ pub(crate) mod tests {
         digits[0] ^= random.word() >> random.below(64);
         digits[count - 1] |= 1 << 63;
         let mut x = Float::default();
-        x.prepare(64 * count as u64).unwrap().copy_from_slice(&digits);
+        x.prepare(64 * count as u64, &Limits::none()).unwrap().copy_from_slice(&digits);
         (x.kind, x.exponent, x.is_negative) = (Kind::Regular, 0, random.word() & 1 == 1);
         x
     }

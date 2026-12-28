@@ -1,7 +1,7 @@
 //! What a call needs to know besides its operands: precision, rounding, exponent range and limits. It also
 //! collects the flags. MPFR keeps all of this in global variables. Here it belongs to the caller.
 
-use plimsoll_base::{Error, Limits, Result};
+use plimsoll_base::{Error, Limits, Memory, Result};
 
 /// To which neighbour a result is rounded that lies between two numbers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
@@ -144,9 +144,12 @@ pub struct Context {
     pub flags: Flags,
     /// How long a call may take, and how much memory it may use.
     pub limits: Limits,
-    /// Memory for digits that is used again and again.
+    /// Memory for a few digits that is used again and again.
     pub(crate) work: Vec<u64>,
 }
+
+/// Lists with so many digits come from the limits, which count them.
+const LONG: usize = 1 << 12;
 
 impl Context {
     /// Results of so many bits, rounded to the nearest number, with MPFR's default exponent range.
@@ -168,19 +171,31 @@ impl Context {
         })
     }
 
-    /// Memory for so many digits, all of them 0. Hand it back with [`Context::give_back`].
-    #[inline]
-    pub(crate) fn work(&mut self, count: usize) -> Result<Vec<u64>> {
-        let mut work = std::mem::take(&mut self.work);
-        work.clear();
-        crate::float::reserve(&mut work, count)?;
-        work.resize(count, 0);
-        Ok(work)
+    /// A context for a step on the way to a result: with the same limits, but with all exponents and flags of its own.
+    pub(crate) fn inner(&self, precision: u64) -> Result<Context> {
+        let mut inner = Context::new(precision)?;
+        inner.exponents = ExponentRange::WIDEST;
+        inner.limits = self.limits.clone();
+        Ok(inner)
     }
 
-    #[inline]
-    pub(crate) fn give_back(&mut self, work: Vec<u64>) {
-        self.work = work;
+    /// Memory for so many digits, all of them 0. Hand it back with [`Context::give_back`].
+    #[inline(always)]
+    pub(crate) fn work(&mut self, count: usize) -> Result<Memory<u64>> {
+        if count >= LONG {
+            return self.limits.zeros(count);
+        }
+        let mut work = std::mem::take(&mut self.work);
+        work.clear();
+        work.resize(count, 0);
+        Ok(work.into())
+    }
+
+    #[inline(always)]
+    pub(crate) fn give_back(&mut self, work: Memory<u64>) {
+        if let Some(work) = work.into_short() {
+            self.work = work;
+        }
     }
 }
 

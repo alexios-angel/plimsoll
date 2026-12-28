@@ -1,11 +1,11 @@
 //! A number and a fraction, with a single rounding.
 
-use crate::add::{add_exact, add_to, compare_sizes};
+use crate::add::{add_exact, add_parts, compare_sizes};
 use crate::compare::compare;
-use crate::context::{Context, ExponentRange, Round};
+use crate::context::{Context, Round};
 use crate::divide::divide_with_rest;
 use crate::float::Float;
-use crate::multiply::{mul_to, multiply_parts};
+use crate::multiply::{Product, mul_to};
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 
@@ -49,19 +49,10 @@ impl Fraction {
         }
     }
 
-    fn negated(&self) -> Fraction {
-        Fraction { above: self.above.clone().negated(), below: self.below.clone() }
+    fn negated(&self, c: &Context) -> Result<Fraction> {
+        let above = self.above.copy(&c.limits)?.negated();
+        Ok(Fraction { above, below: self.below.copy(&c.limits)? })
     }
-}
-
-/// A product of two regular numbers with all of its digits.
-fn exact_product(a: &Float, b: &Float, c: &Context) -> Result<Float> {
-    let mut wide = Context::new(64 * (a.digits().len() + b.digits().len()) as u64)?;
-    wide.exponents = ExponentRange::WIDEST;
-    wide.limits = c.limits.clone();
-    let mut product = Float::default();
-    multiply_parts(&mut product, a.part(), b.part(), &mut wide)?;
-    Ok(product)
 }
 
 /// `x` plus a fraction, and the direction in which it was rounded.
@@ -86,12 +77,13 @@ pub fn add_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
     }
     // x + n / d is (x * d + n) / d. The sum is cut off after enough bits that every product of d with a
     // number in the middle between two results still fits. So cutting it off can't move it past one.
-    let product = exact_product(x, &y.below, c)?;
-    let mut wide = Context::new(c.precision.saturating_add(y.below.precision).saturating_add(2))?;
-    wide.exponents = ExponentRange::WIDEST;
+    let product = Product::new(x.part(), y.below.part(), c)?;
+    let mut wide = c.inner(c.precision.saturating_add(y.below.precision).saturating_add(2))?;
     wide.rounding = Round::Zero;
     let mut sum = Float::default();
-    let is_cut = add_to(&mut sum, &product, &y.above, &mut wide)? != Equal;
+    let is_cut = add_parts(&mut sum, product.part(), y.above.part(), &mut wide)? != Equal;
+    drop(product);
+    let _room = c.limits.room(8 * sum.digits().len())?;
     let direction = if sum.is_zero() {
         c.zero(&mut out, c.sign_of_zero(), Equal)
     } else {
@@ -109,7 +101,7 @@ pub fn add_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
 /// assert_eq!(sub_fraction(&Float::from(1), &half, &mut c).unwrap().0, Float::from(0.5));
 /// ```
 pub fn sub_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, Ordering)> {
-    add_fraction(x, &y.negated(), c)
+    add_fraction(x, &y.negated(c)?, c)
 }
 
 /// `x` times a fraction, and the direction in which it was rounded.
@@ -126,7 +118,7 @@ pub fn mul_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
         Some(special) => mul_to(&mut out, x, &special, c)?,
         None if !x.is_regular() => mul_to(&mut out, x, &y.above, c)?,
         None => {
-            let product = exact_product(x, &y.above, c)?;
+            let product = Product::new(x.part(), y.above.part(), c)?;
             divide_with_rest(&mut out, product.part(), y.below.part(), false, c)?
         }
     };
@@ -147,7 +139,7 @@ pub fn div_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
         Some(special) => crate::divide::div_to(&mut out, x, &special, c)?,
         None if !x.is_regular() => crate::divide::div_to(&mut out, x, &y.above, c)?,
         None => {
-            let product = exact_product(x, &y.below, c)?;
+            let product = Product::new(x.part(), y.below.part(), c)?;
             divide_with_rest(&mut out, product.part(), y.above.part(), false, c)?
         }
     };
@@ -169,7 +161,7 @@ pub fn compare_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<Orde
     if !x.is_regular() || x.is_negative != y.above.is_negative {
         return Ok(compare(x, &y.above, c));
     }
-    let product = exact_product(x, &y.below, c)?;
+    let product = Product::new(x.part(), y.below.part(), c)?;
     let order = compare_sizes(product.part(), y.above.part());
     Ok(if x.is_negative { order.reverse() } else { order })
 }

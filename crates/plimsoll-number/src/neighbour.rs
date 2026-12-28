@@ -38,15 +38,15 @@ pub fn next_below(x: &Float, c: &mut Context) -> Result<Float> {
 pub fn next_toward(x: &Float, y: &Float, c: &mut Context) -> Result<Float> {
     match y.partial_cmp(x) {
         None => next(&Float { precision: x.precision, ..Float::nan() }, false, c),
-        Some(std::cmp::Ordering::Equal) => Ok(x.clone()),
+        Some(std::cmp::Ordering::Equal) => x.copy(&c.limits),
         Some(order) => next(x, order.is_lt(), c),
     }
 }
 
 fn next(x: &Float, is_down: bool, c: &mut Context) -> Result<Float> {
-    let mut out = x.clone();
+    let mut out = x.copy(&c.limits)?;
     // Its neighbours have the precision of the number and the exponent range of the context.
-    let mut own = Context::new(x.precision)?;
+    let mut own = c.inner(x.precision)?;
     own.exponents = c.exponents;
     let is_away = x.is_zero() || x.is_negative == is_down;
     match x.kind {
@@ -54,17 +54,17 @@ fn next(x: &Float, is_down: bool, c: &mut Context) -> Result<Float> {
         Kind::Zero => own.smallest(&mut out, is_down)?,
         Kind::Infinite if is_away => {}
         Kind::Infinite => own.largest(&mut out, x.is_negative)?,
-        Kind::Regular if is_away => away(&mut out, own.exponents)?,
-        Kind::Regular => toward_zero(&mut out, own.exponents)?,
+        Kind::Regular if is_away => away(&mut out, own.exponents),
+        Kind::Regular => toward_zero(&mut out, own.exponents),
     }
     Ok(out)
 }
 
-fn away(x: &mut Float, range: ExponentRange) -> Result<()> {
+fn away(x: &mut Float, range: ExponentRange) {
     let step = 1 << unused_bits(x.precision);
-    let digits = x.prepare(x.precision)?;
+    let digits = x.digits.get_mut();
     if !plimsoll_digits::add_to(digits, &[step]) {
-        return Ok(());
+        return;
     }
     if let Some(top) = digits.last_mut() {
         *top = 1 << 63;
@@ -74,14 +74,13 @@ fn away(x: &mut Float, range: ExponentRange) -> Result<()> {
     } else {
         x.exponent += 1;
     }
-    Ok(())
 }
 
-fn toward_zero(x: &mut Float, range: ExponentRange) -> Result<()> {
+fn toward_zero(x: &mut Float, range: ExponentRange) {
     let step = 1 << unused_bits(x.precision);
-    let digits = x.prepare(x.precision)?;
+    let digits = x.digits.get_mut();
     plimsoll_digits::subtract_from(digits, &[step]);
-    let Some(top) = digits.last_mut().filter(|top| **top >> 63 == 0) else { return Ok(()) };
+    let Some(top) = digits.last_mut().filter(|top| **top >> 63 == 0) else { return };
     // It was a power of two. All bits are ones now, except for the first one.
     *top |= 1 << 63;
     if x.exponent <= range.min() {
@@ -89,5 +88,4 @@ fn toward_zero(x: &mut Float, range: ExponentRange) -> Result<()> {
     } else {
         x.exponent -= 1;
     }
-    Ok(())
 }

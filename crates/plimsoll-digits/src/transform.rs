@@ -192,11 +192,11 @@ const fn powers(j: u64, shift: u32) -> [(f64, f64); 3] {
 /// With c for the angle of y_k, block j of the level that comes after q halvings has x^m - y, where y has the angle
 /// (c + r) / 2^q, and r is j with its q bits in the reverse order. So s, which is y^(1/4), has the angle
 /// c / 2^(q + 2) + r / 2^(q + 2), and bit t of j adds 2^-(t + 3) to it, on every level.
-pub(crate) struct Roots<'a>(Memory<'a, [Four; 3]>);
+pub(crate) struct Roots(Memory<[Four; 3]>);
 
-impl Roots<'_> {
+impl Roots {
     /// For so many blocks at the end, which is a power of two.
-    pub fn new(blocks: usize, limits: &Limits) -> Result<Roots<'_>> {
+    pub fn new(blocks: usize, limits: &Limits) -> Result<Roots> {
         let mut roots = limits.list(blocks)?;
         for q in (0..blocks.ilog2()).step_by(2) {
             let count = 1usize << q;

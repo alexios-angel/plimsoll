@@ -51,7 +51,7 @@ const CHUNKS: [Chunk; 256] = {
 /// chunk^chunks = digits * B^zeros
 struct Power {
     chunks: usize,
-    digits: Vec<u64>,
+    digits: Memory<u64>,
     zeros: usize,
 }
 
@@ -67,7 +67,7 @@ pub struct Places {
 
 impl Power {
     /// The digits after the point of x / B^n * power, for the n digits of x. Those before it are not computed.
-    fn fraction_of_product<'a>(&self, x: &[u64], limits: &'a Limits) -> Result<Memory<'a, u64>> {
+    fn fraction_of_product(&self, x: &[u64], limits: &Limits) -> Result<Memory<u64>> {
         // The zeros move the point down.
         let point = x.len() - self.zeros;
         let (x, digits) = (&x[..point], &self.digits[..]);
@@ -111,11 +111,15 @@ impl Chunk {
     fn next_power(&self, last: Option<&Power>, first: usize, limits: &Limits) -> Result<Power> {
         let (chunks, mut digits, zeros) = match last {
             Some(last) => {
-                let mut digits = vec![0; 2 * last.digits.len()];
+                let mut digits = limits.zeros(2 * last.digits.len())?;
                 square(&mut digits, &last.digits, limits)?;
                 (2 * last.chunks, digits, 2 * last.zeros)
             }
-            None => (first, self.read_short(&[&vec![0; first][..], &[1]].concat()), 0),
+            None => {
+                let mut one = limits.zeros(first + 1)?;
+                one[first] = 1;
+                (first, self.read_short(&one, limits)?, 0)
+            }
         };
         trim_list(&mut digits);
         let empty = digits.iter().take_while(|&&digit| digit == 0).count();
@@ -205,9 +209,9 @@ impl Chunk {
     }
 
     /// The number with these digits to the base `value`, lowest first.
-    fn read(&self, chunks: &[u64], powers: &[Power], limits: &Limits) -> Result<Vec<u64>> {
+    fn read(&self, chunks: &[u64], powers: &[Power], limits: &Limits) -> Result<Memory<u64>> {
         let Some((power, smaller)) = powers.split_last() else {
-            return Ok(self.read_short(chunks));
+            return self.read_short(chunks, limits);
         };
         if chunks.len() <= power.chunks {
             return self.read(chunks, smaller, limits);
@@ -215,23 +219,23 @@ impl Chunk {
         limits.check()?;
         let (low, high) = chunks.split_at(power.chunks);
         let (low, high) = (self.read(low, smaller, limits)?, self.read(high, powers, limits)?);
-        let mut x = vec![0; power.zeros + power.digits.len() + high.len() + 1];
+        let mut x = limits.zeros(power.zeros + power.digits.len() + high.len() + 1)?;
         let end = x.len() - 1;
         multiply(&mut x[power.zeros..end], &high, &power.digits, limits)?;
         add_to(&mut x, trim(&low));
         Ok(x)
     }
 
-    fn read_short(&self, chunks: &[u64]) -> Vec<u64> {
-        let mut x: Vec<u64> = Vec::with_capacity(chunks.len());
+    fn read_short(&self, chunks: &[u64], limits: &Limits) -> Result<Memory<u64>> {
+        let mut x = limits.list::<u64>(chunks.len())?;
         for &chunk in chunks.iter().rev() {
             let mut carry = chunk;
-            for digit in &mut x {
+            for digit in x.iter_mut() {
                 (*digit, carry) = digit.carrying_mul(self.value, carry);
             }
             x.push(carry);
         }
-        x
+        Ok(x)
     }
 }
 
@@ -279,7 +283,8 @@ pub fn fraction_places(
     let chunk = Chunk::new(base);
     let powers = chunk.powers(x.len() - GUARD, WRITE, limits)?;
     let mut error = u128::from(error) + u128::from(LOSS);
-    let mut places = vec![0; count];
+    let (mut places, _room) = limits.plain_list(count)?;
+    places.resize(count, 0);
     let (whole, last) = places.split_at_mut(count - count % chunk.places);
     let mut rest = chunk.write(whole, x, &powers, error, limits)?;
     for place in last {
@@ -311,7 +316,7 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     // The fraction (x + 1/2) / all. Its places are those of x, and the 1/2 that is left at the end shows that nothing
     // could go wrong. It is the same as (2 * x + 1) / (2 * all).
     let size = all.chunks + GUARD;
-    let mut below = vec![0; all.digits.len() + 1];
+    let mut below = limits.zeros(all.digits.len() + 1)?;
     below[all.digits.len()] = shift_left(&mut below, &all.digits, 1);
     trim_list(&mut below);
     // One digit more than the product of the two has, for a carry that is always 0.
@@ -334,16 +339,17 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
 ///
 /// ```
 /// use plimsoll_base::Limits;
-/// assert_eq!(plimsoll_digits::from_radix(&[1, 0, 2, 4], 10, &Limits::none()).unwrap(), [1024]);
+/// assert_eq!(*plimsoll_digits::from_radix(&[1, 0, 2, 4], 10, &Limits::none()).unwrap(), [1024]);
 /// ```
-pub fn from_radix(text: &[u8], base: u8, limits: &Limits) -> Result<Vec<u64>> {
+pub fn from_radix(text: &[u8], base: u8, limits: &Limits) -> Result<Memory<u64>> {
     let chunk = Chunk::new(base);
     if text.len() <= chunk.places {
         let mut x = vec![chunk.read_chunk(text)];
         trim_list(&mut x);
-        return Ok(x);
+        return Ok(x.into());
     }
-    let chunks: Vec<u64> = text.rchunks(chunk.places).map(|part| chunk.read_chunk(part)).collect();
+    let mut chunks = limits.list(text.len().div_ceil(chunk.places))?;
+    chunks.extend(text.rchunks(chunk.places).map(|part| chunk.read_chunk(part)));
     let powers = chunk.powers(chunks.len(), READ, limits)?;
     let mut x = chunk.read(&chunks, &powers, limits)?;
     trim_list(&mut x);
@@ -378,7 +384,7 @@ mod tests {
                 trim_list(&mut x);
                 let text = to_radix(&x, base, &Limits::none()).unwrap();
                 assert!(text == slow(&x, base), "{count} digits to the base {base}");
-                assert!(from_radix(&text, base, &Limits::none()).unwrap() == x);
+                assert!(*from_radix(&text, base, &Limits::none()).unwrap() == x);
             }
         }
     }
@@ -443,6 +449,6 @@ mod tests {
     fn zeros_in_front() {
         let mut text = vec![0; 1000];
         text.push(7);
-        assert_eq!(from_radix(&text, 10, &Limits::none()).unwrap(), [7]);
+        assert_eq!(*from_radix(&text, 10, &Limits::none()).unwrap(), [7]);
     }
 }

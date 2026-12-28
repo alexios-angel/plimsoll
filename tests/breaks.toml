@@ -12,15 +12,15 @@ test = "plimsoll-base"
 [[break]]
 why = "memory that was given back still counts as taken"
 file = "crates/plimsoll-base/src/limits.rs"
-old = "            taken.fetch_sub(*bytes, Ordering::Relaxed);"
-new = "            let _ = (bytes, taken);"
+old = "        self.all.fetch_sub(self.bytes, Ordering::Relaxed);"
+new = "        let _ = (self.bytes, &self.all);"
 test = "plimsoll-base --lib"
 
 [[break]]
 why = "the memory of a list doesn't count"
 file = "crates/plimsoll-base/src/limits.rs"
 old = "        let room = self.room(bytes)?;"
-new = "        let room = self.room(0)?;"
+new = "        let room = self.room(0 * bytes)?;"
 test = "plimsoll-base --lib"
 
 [[break]]
@@ -29,6 +29,48 @@ file = "crates/plimsoll-base/src/limits.rs"
 old = "taken.compare_exchange_weak(now, sum, Ordering::Relaxed, Ordering::Relaxed) {"
 new = "Ok::<usize, usize>(taken.swap(sum, Ordering::Relaxed)) {"
 test = "plimsoll-base --lib"
+
+[[break]]
+why = "memory that is kept for later has no room to give back"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "        !lists.is_empty() && lists.remove(0).bytes > 0"
+new = "        lists.is_empty() && lists.remove(0).bytes > 0"
+test = "plimsoll-base --lib"
+
+[[break]]
+why = "a result may be as long as it likes"
+file = "crates/plimsoll-base/src/limits.rs"
+old = "        drop(self.room(count.saturating_mul(size_of::<T>()))?);"
+new = "        drop(self.room(0)?);"
+test = "plimsoll-number --test memory"
+
+[[break]]
+why = "the context hands out long lists without counting them"
+file = "crates/plimsoll-number/src/context.rs"
+old = "const LONG: usize = 1 << 12;"
+new = "const LONG: usize = 1 << 62;"
+test = "plimsoll-number --test memory"
+
+[[break]]
+why = "an approximation doesn't count the memory of its digits"
+file = "crates/plimsoll-number/src/approximation.rs"
+old = "        let room = limits.room(count.saturating_mul(8))?;"
+new = "        let room = limits.room(count.saturating_mul(0))?;"
+test = "plimsoll-number --test memory"
+
+[[break]]
+why = "nobody can stop a product while its numbers are cut into pieces"
+file = "crates/plimsoll-digits/src/convolution.rs"
+old = "    if place.is_multiple_of(4096) { limits.check() } else { Ok(()) }"
+new = "    if place == 1 { limits.check() } else { Ok(()) }"
+test = "plimsoll-number --test limits"
+
+[[break]]
+why = "nobody can stop a product while its roots are computed"
+file = "crates/plimsoll-digits/src/transform.rs"
+old = "                limits.check()?;\n                let mut start = STARTS[q as usize];"
+new = "                let mut start = STARTS[q as usize];"
+test = "plimsoll-number --test limits"
 
 [[break]]
 why = "the limits keep memory without end"
@@ -61,20 +103,6 @@ new = """block[i] >> shift | block[(i + 1) % BLOCK] << (64 - shift);
         }
         start += BLOCK;"""
 test = "plimsoll-digits --lib"
-
-[[break]]
-why = "nobody can stop a product while its numbers are cut into pieces"
-file = "crates/plimsoll-digits/src/convolution.rs"
-old = "    if place.is_multiple_of(4096) { limits.check() } else { Ok(()) }"
-new = "    if place == 1 { limits.check() } else { Ok(()) }"
-test = "plimsoll-number --test limits"
-
-[[break]]
-why = "nobody can stop a product while its roots are computed"
-file = "crates/plimsoll-digits/src/transform.rs"
-old = "                limits.check()?;\n                let mut start = STARTS[q as usize];"
-new = "                let mut start = STARTS[q as usize];"
-test = "plimsoll-number --test limits"
 
 [[break]]
 why = "the transform is trusted with coefficients that are too long"

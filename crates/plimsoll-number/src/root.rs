@@ -3,11 +3,11 @@
 use crate::add::add_parts;
 use crate::context::{Context, ExponentRange};
 use crate::divide::copy_top;
-use crate::float::{Float, Kind, Part, digits_for, reserve};
+use crate::float::{Float, Kind, Part, digits_for};
 use crate::multiply::Product;
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
-use plimsoll_base::Result;
+use plimsoll_base::{Memory, Result};
 use std::cmp::Ordering::{self, Equal};
 
 /// The square root, and the direction in which it was rounded. The root of -0 is -0.
@@ -90,9 +90,8 @@ fn copy_even(square: &mut [u64], a: Part<'_>) {
 /// The square root, from one that is rounded down and what is left over.
 fn exact_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
     let count = digits_for(c.precision).saturating_add(1);
-    let mut square = Vec::new();
     // With an even exponent, the root of the exponent's part is a power of two.
-    let is_cut = even_digits(&mut square, a, count.saturating_mul(2))?;
+    let (square, is_cut) = even_digits(a, count.saturating_mul(2), c)?;
     let mut root = c.work(count)?;
     let is_over = plimsoll_digits::square_root(&mut root, &square, &c.limits)?;
     let raw = Raw {
@@ -113,8 +112,8 @@ pub(crate) fn half_up(exponent: i64) -> i64 {
 
 /// The first digits of a number, moved down by one bit if the exponent is odd. Says whether anything was
 /// cut off.
-fn even_digits(square: &mut Vec<u64>, a: Part<'_>, count: usize) -> Result<bool> {
-    reserve(square, count)?;
+fn even_digits(a: Part<'_>, count: usize, c: &Context) -> Result<(Memory<u64>, bool)> {
+    let mut square = c.limits.list(count)?;
     let missing = count.saturating_sub(a.digits.len());
     let (cut, used) = a.digits.split_at(a.digits.len().saturating_sub(count));
     square.resize(missing, 0);
@@ -123,9 +122,9 @@ fn even_digits(square: &mut Vec<u64>, a: Part<'_>, count: usize) -> Result<bool>
     if a.exponent & 1 == 1 {
         is_cut |= square[0] & 1 == 1;
         // Without a cut and without zeros below, the last bit would be lost.
-        plimsoll_digits::shift_right(square, 1);
+        plimsoll_digits::shift_right(&mut square, 1);
     }
-    Ok(is_cut)
+    Ok((square, is_cut))
 }
 
 /// `1 / sqrt(a)`, and the direction in which it was rounded.
@@ -212,15 +211,12 @@ fn exact_inverse_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<O
     // root, take the root of q = floor(2^(128n - 2) / f), which is below 2^128n. Rounding down twice is
     // the same as rounding down once, so the root is floor(2^(64n - 1) / sqrt(f)).
     let count = digits_for(c.precision).saturating_add(1);
-    let mut fraction = Vec::new();
     let is_odd = a.exponent & 1 == 1;
-    even_digits(&mut fraction, a, a.digits.len() + usize::from(is_odd))?;
-    let length = 2 * count + fraction.len();
-    let mut above = Vec::new();
-    reserve(&mut above, length)?;
-    above.resize(length, 0);
+    let (fraction, _) = even_digits(a, a.digits.len() + usize::from(is_odd), c)?;
+    let length = count.saturating_mul(2).saturating_add(fraction.len());
+    let mut above = c.limits.zeros(length)?;
     above[length - 1] = 1 << 62;
-    let (mut square, mut rest) = (vec![0; 2 * count + 1], vec![0; length + 1]);
+    let (mut square, mut rest) = (c.limits.zeros(2 * count + 1)?, c.limits.zeros(length + 1)?);
     plimsoll_digits::divide(&mut square, &mut rest, &above, &fraction, &c.limits)?;
     let mut root = c.work(count)?;
     plimsoll_digits::square_root(&mut root, &square[..2 * count], &c.limits)?;
@@ -269,13 +265,13 @@ fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Resu
             c,
         )
     };
-    let (first, second) = (near(a)?, near(b)?);
-    let mut exact = Context::new(64 * 2 * (a.digits.len() + b.digits.len()) as u64 + 2 * gap + 64)?;
-    exact.exponents = ExponentRange::WIDEST;
-    exact.limits = c.limits.clone();
+    let squares = [near(a)?, near(b)?];
+    let mut exact = c.inner(64 * 2 * (a.digits.len() + b.digits.len()) as u64 + 2 * gap + 64)?;
     let mut sum = Float::default();
-    let direction = add_parts(&mut sum, first.part(), second.part(), &mut exact)?;
+    let direction = add_parts(&mut sum, squares[0].part(), squares[1].part(), &mut exact)?;
     debug_assert!(direction == Equal);
+    drop(squares);
+    let _room = c.limits.room(8 * sum.digits().len())?;
     let range = std::mem::replace(&mut c.exponents, ExponentRange::WIDEST);
     let flags = c.flags;
     let direction = root_of_part(out, sum.part(), c);
