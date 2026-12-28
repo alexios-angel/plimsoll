@@ -206,6 +206,17 @@ yet:
 pip install git+https://github.com/alexios-angel/plimsoll
 ```
 
+That builds Plimsoll for any x86-64 processor. For those of about 2015 or later, there is a faster build.
+This needs [uv](https://docs.astral.sh/uv/) as well, and makes a package with both, from which
+`import plimsoll` takes the right one:
+
+```sh
+git clone https://github.com/alexios-angel/plimsoll
+cd plimsoll
+tools/wheels.py
+pip install dist/plimsoll_float-*.whl
+```
+
 ```python
 from fractions import Fraction
 from plimsoll import Context
@@ -268,22 +279,35 @@ settings:
 
 ## 🚦 What works
 
-| Area | In Rust | In Python |
-|---|---|---|
-| Sums, products, quotients, squares | ✅ | ✅ |
-| √x, 1/√x and the hypotenuse | ✅ | ✅ |
-| Several steps, rounded once: a × b + c, sums and dot products of lists | ✅ | ✅ |
-| Comparing, and the next number up or down | ✅ | ✅ |
-| From and to doubles, whole numbers and fractions, and text to any base from 2 to 62 | ✅ | ✅ |
-| Rounding to whole numbers, remainders | ✅ | ✅ |
-| Flags, exponent range, the tiny numbers of IEEE formats | ✅ | ✅ |
-| π, exp, log, powers, sin and their relatives | next | next |
-| Gamma, zeta, erf, Bessel and Airy functions | later | later |
-| Formatted output, a file format, random numbers | later | later |
+| Area | In Rust | In Python | Slowest, against MPFR | On a small machine |
+|---|---|---|---|---|
+| Sums and differences | ✅ | ✅ | 🟠 1.28 | 🟠 1.29 |
+| Products and squares | ✅ | ✅ | 🟠 1.25 | 🟠 1.34 |
+| Quotients | ✅ | ✅ | 🟠 1.40 | 🟠 1.35 |
+| √x, 1/√x and the hypotenuse | ✅ | ✅ | 🟠 1.28 | 🟠 1.33 |
+| a × b + c, rounded once | ✅ | ✅ | 🟡 1.10 | 🟡 1.02 |
+| Sums and dot products of lists, rounded once | ✅ | ✅ | 🟠 1.14 | 🟠 1.15 |
+| Comparing, and the next number up or down | ✅ | ✅ | 🟠 1.15 | 🟡 1.04 |
+| From and to text, in any base from 2 to 62 | ✅ | ✅ | 🟢 0.82 | 🟢 0.83 |
+| From and to doubles | ✅ | ✅ | 🟢 0.61 | 🟢 0.65 |
+| From and to whole numbers, rounding to them, remainders | ✅ | ✅ | 🟠 1.29 | 🟠 1.17 |
+| From and to fractions | ✅ | ✅ | 🟠 1.13 | 🟡 1.05 |
+| Flags, exponent range, the tiny numbers of IEEE formats | ✅ | ✅ | – | – |
+| π, exp, log, powers, sin and their relatives | next | next | | |
+| Gamma, zeta, erf, Bessel and Airy functions | later | later | | |
+| Formatted output, a file format, random numbers | later | later | | |
+
+The last two columns show the *slowest* benchmark of each area, as its time divided by MPFR's: 🟢 at
+least 10% faster, 🟡 level, 🟠 up to 1.5 times as long. Most are faster than that, as
+[the tables below](#-how-fast-is-it) show.
+
+Plimsoll gives the same bits everywhere. The tests pass on Linux and Windows with x86-64, with and
+without AVX2, and, emulated, on ARM, RISC-V, s390x and 32-bit x86. For macOS and Windows on ARM, it only
+compiles so far.
 
 What else is missing:
 
-- **It has only been tested on Linux with x86-64 so far.** Nobody has measured how fast it is on ARM.
+- **Its speed on ARM is unmeasured.** An emulator shows that the bits are right, not how long they take.
 - **Complex numbers and intervals** are for later, if at all.
 
 ## 🏁 How fast is it?
@@ -296,21 +320,21 @@ Each number is Plimsoll's time divided by MPFR's, so 0.50 means half the time. M
 
 | Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
 |---|---|---|---|---|---|---|---|
-| a + b | 🟡 1.01 | 🟡 1.02 | 🟢 0.87 | 🟡 1.09 | 🟡 0.91 | 🟡 0.97 | 🟢 0.72 |
-| a − b | 🟡 1.03 | 🟠 1.34 | 🟢 0.75 | 🟠 1.14 | 🟠 1.28 | 🟡 0.99 | 🟠 1.28 |
-| a × b | 🟡 0.99 | 🟠 1.13 | 🟢 0.89 | 🟡 0.95 | 🟡 1.00 | 🟢 0.57 | 🟢 0.30 |
-| a² | 🟠 1.28 | 🟠 1.37 | 🟡 0.96 | 🟢 0.87 | 🟠 1.27 | 🟢 0.67 | 🟢 0.38 |
-| a ÷ b | 🟠 1.33 | 🟡 1.07 | 🟢 0.77 | 🟡 0.96 | 🟠 1.16 | 🟢 0.65 | 🟢 0.32 |
-| √a | 🟠 1.19 | 🟠 1.13 | 🟢 0.53 | 🟡 1.01 | 🟢 0.86 | 🟢 0.84 | 🟢 0.38 |
-| 1/√a | 🟢 0.35 | 🟢 0.53 | 🟢 0.60 | 🟠 1.24 | 🟡 1.09 | 🟢 0.85 | 🟢 0.43 |
-| a × b + c | 🟢 0.75 | 🟡 1.06 | 🟡 1.01 | 🟡 1.10 | 🟢 0.83 | 🟢 0.53 | 🟢 0.33 |
+| a + b | 🟠 1.13 | 🟡 1.05 | 🟢 0.84 | 🟡 1.00 | 🟢 0.89 | 🟢 0.83 | 🟢 0.71 |
+| a − b | 🟡 1.09 | 🟠 1.28 | 🟢 0.74 | 🟠 1.20 | 🟠 1.16 | 🟡 1.06 | 🟠 1.20 |
+| a × b | 🟡 1.08 | 🟡 1.05 | 🟢 0.81 | 🟡 0.95 | 🟠 1.13 | 🟢 0.55 | 🟢 0.39 |
+| a² | 🟠 1.15 | 🟠 1.25 | 🟡 1.00 | 🟢 0.90 | 🟠 1.19 | 🟢 0.66 | 🟢 0.38 |
+| a ÷ b | 🟠 1.40 | 🟡 1.00 | 🟢 0.81 | 🟡 0.96 | 🟠 1.15 | 🟢 0.68 | 🟢 0.36 |
+| √a | 🟠 1.28 | 🟠 1.16 | 🟢 0.54 | 🟢 0.88 | 🟡 1.07 | 🟡 0.99 | 🟢 0.42 |
+| 1/√a | 🟢 0.41 | 🟢 0.54 | 🟢 0.67 | 🟡 1.06 | 🟡 1.07 | 🟢 0.71 | 🟢 0.41 |
+| a × b + c | 🟢 0.73 | 🟡 0.95 | 🟢 0.89 | 🟡 1.10 | 🟢 0.84 | 🟢 0.53 | 🟢 0.42 |
 
 | Bits | 53 | 1,024 | 65,536 | 1,000,000 |
 |---|---|---|---|---|
-| to decimal text | 🟢 0.61 | 🟢 0.39 | 🟢 0.49 | 🟢 0.25 |
-| from decimal text | 🟢 0.76 | 🟢 0.80 | 🟢 0.63 | 🟢 0.40 |
+| to decimal text | 🟢 0.61 | 🟢 0.40 | 🟢 0.47 | 🟢 0.28 |
+| from decimal text | 🟢 0.73 | 🟢 0.82 | 🟢 0.64 | 🟢 0.46 |
 
-Very long numbers win clearly. Up to 113 bits and around 4,096, MPFR and GMP are hard to beat.
+Very long products win clearly. Up to 113 bits and around 4,096, MPFR and GMP are hard to beat.
 
 **Take this as a first look.** It is one thread of a laptop (Intel Core Ultra 9 185H) that was busy with
 other work. `./bench` measures it on your machine.
@@ -320,19 +344,19 @@ other work. `./bench` measures it on your machine.
 
 | Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
 |---|---|---|---|---|---|---|---|
-| a + b | 🟠 1.22 | 🟠 1.15 | 🟢 0.74 | 🟢 0.89 | 🟢 0.85 | 🟢 0.78 | 🟢 0.55 |
-| a − b | 🟠 1.31 | 🟡 1.09 | 🟢 0.83 | 🟢 0.81 | 🟡 0.92 | 🟢 0.89 | 🟠 1.12 |
-| a × b | 🟡 0.98 | 🟡 0.94 | 🟢 0.63 | 🟢 0.87 | 🟠 1.23 | 🟢 0.73 | 🟢 0.57 |
-| a² | 🟠 1.33 | 🟠 1.38 | 🟢 0.87 | 🟢 0.78 | 🟠 1.26 | 🟢 0.78 | 🟢 0.41 |
-| a ÷ b | 🟡 1.07 | 🟠 1.23 | 🟢 0.75 | 🟢 0.89 | 🟠 1.40 | 🟢 0.88 | 🟢 0.31 |
-| √a | 🟠 1.32 | 🟠 1.31 | 🟢 0.55 | 🟡 1.06 | 🟡 1.05 | 🟡 1.10 | 🟢 0.62 |
-| 1/√a | 🟢 0.38 | 🟢 0.57 | 🟢 0.65 | 🟡 1.06 | 🟠 1.20 | 🟢 0.89 | 🟢 0.42 |
-| a × b + c | 🟢 0.79 | 🟢 0.69 | 🟢 0.81 | 🟡 0.95 | 🟡 1.00 | 🟢 0.67 | 🟢 0.46 |
+| a + b | 🟠 1.27 | 🟠 1.11 | 🟢 0.84 | 🟢 0.84 | 🟢 0.85 | 🟢 0.81 | 🟢 0.63 |
+| a − b | 🟠 1.17 | 🟠 1.25 | 🟢 0.77 | 🟢 0.88 | 🟡 0.92 | 🟢 0.87 | 🟠 1.29 |
+| a × b | 🟠 1.13 | 🟠 1.12 | 🟢 0.74 | 🟢 0.79 | 🟠 1.18 | 🟢 0.77 | 🟢 0.53 |
+| a² | 🟠 1.33 | 🟠 1.34 | 🟡 0.91 | 🟢 0.76 | 🟠 1.24 | 🟢 0.77 | 🟢 0.45 |
+| a ÷ b | 🟠 1.35 | 🟠 1.16 | 🟢 0.81 | 🟢 0.89 | 🟠 1.12 | 🟢 0.86 | 🟢 0.45 |
+| √a | 🟠 1.33 | 🟠 1.31 | 🟢 0.55 | 🟡 0.94 | 🟡 0.95 | 🟠 1.13 | 🟢 0.54 |
+| 1/√a | 🟢 0.44 | 🟢 0.58 | 🟢 0.74 | 🟡 1.07 | 🟠 1.19 | 🟢 0.85 | 🟢 0.55 |
+| a × b + c | 🟢 0.76 | 🟢 0.63 | 🟢 0.82 | 🟢 0.90 | 🟡 1.02 | 🟢 0.65 | 🟢 0.53 |
 
 | Bits | 53 | 1,024 | 65,536 | 1,000,000 |
 |---|---|---|---|---|
-| to decimal text | 🟢 0.61 | 🟢 0.39 | 🟢 0.54 | 🟢 0.37 |
-| from decimal text | 🟢 0.71 | 🟢 0.70 | 🟢 0.83 | 🟢 0.59 |
+| to decimal text | 🟢 0.59 | 🟢 0.39 | 🟢 0.53 | 🟢 0.34 |
+| from decimal text | 🟢 0.72 | 🟢 0.76 | 🟢 0.83 | 🟢 0.55 |
 
 </details>
 
@@ -341,21 +365,21 @@ other work. `./bench` measures it on your machine.
 
 | Fast build, bits | 53 | 256 | 1,024 |
 |---|---|---|---|
-| add two lists | 🟡 1.03 | 🟢 0.78 | 🟡 1.10 |
-| multiply two lists | 🟡 0.92 | 🟢 0.62 | 🟡 0.98 |
-| sum of a list | 🟢 0.54 | 🟢 0.61 | 🟢 0.58 |
-| dot product | 🟢 0.17 | 🟢 0.29 | 🟢 0.58 |
+| add two lists | 🟡 1.06 | 🟢 0.78 | 🟠 1.14 |
+| multiply two lists | 🟡 1.06 | 🟢 0.62 | 🟡 0.97 |
+| sum of a list | 🟢 0.59 | 🟢 0.59 | 🟢 0.60 |
+| dot product | 🟢 0.17 | 🟢 0.30 | 🟢 0.56 |
 
 | Fast build, bits | 53 | 1,024 |
 |---|---|---|
-| from a double | 🟢 0.55 | 🟢 0.54 |
-| to a double | 🟢 0.65 | 🟢 0.59 |
-| from a whole number | 🟡 1.09 | 🟠 1.29 |
-| to a whole number | 🟢 0.21 | 🟢 0.27 |
-| from a fraction | 🟢 0.23 | 🟠 1.13 |
-| to a fraction | 🟢 0.52 | 🟡 1.03 |
-| round to a whole number | 🟢 0.48 | 🟡 1.07 |
-| compare | 🟠 1.14 | 🟡 1.06 |
+| from a double | 🟢 0.55 | 🟢 0.48 |
+| to a double | 🟢 0.61 | 🟢 0.41 |
+| from a whole number | 🟡 1.08 | 🟠 1.29 |
+| to a whole number | 🟢 0.21 | 🟢 0.29 |
+| from a fraction | 🟢 0.28 | 🟠 1.13 |
+| to a fraction | 🟢 0.52 | 🟡 0.95 |
+| round to a whole number | 🟢 0.48 | 🟠 1.16 |
+| compare | 🟠 1.15 | 🟡 1.05 |
 
 </details>
 
@@ -364,17 +388,17 @@ other work. `./bench` measures it on your machine.
 
 | Bits, build | 53, fast | 1,000, fast | 53, plain | 1,000, plain |
 |---|---|---|---|---|
-| a + b | 🔴 1.54 | 🔴 1.72 | 🟠 1.42 | 🔴 1.63 |
-| a * b | 🟠 1.44 | 🟠 1.39 | 🟠 1.48 | 🟠 1.16 |
-| a / b | 🟠 1.27 | 🟠 1.47 | 🔴 2.07 | 🟠 1.19 |
-| a < b | 🟡 1.03 | 🟡 0.95 | 🟢 0.90 | 🟡 1.02 |
-| from a float | 🟢 0.47 | 🟢 0.48 | 🟢 0.48 | 🟢 0.49 |
-| to the shortest text | 🟢 0.65 | 🔴 2.96 | 🟢 0.69 | 🔴 3.53 |
-| 100,000 doubles from NumPy | 🟢 0.28 |  | 🟢 0.35 |  |
-| 100,000 numbers to NumPy | 🟢 0.27 |  | 🟢 0.29 |  |
+| a + b | 🟠 1.15 | 🟠 1.34 | 🟠 1.27 | 🟠 1.25 |
+| a * b | 🟡 1.08 | 🟠 1.32 | 🟠 1.20 | 🟠 1.30 |
+| a / b | 🟠 1.14 | 🟠 1.22 | 🟠 1.19 | 🟠 1.15 |
+| a < b | 🟡 1.01 | 🟡 0.93 | 🟡 0.94 | 🟢 0.87 |
+| from a float | 🟢 0.38 | 🟢 0.46 | 🟢 0.38 | 🟢 0.45 |
+| to the shortest text | 🟢 0.23 | 🟢 0.37 | 🟢 0.22 | 🟢 0.36 |
+| 100,000 doubles from NumPy | 🟢 0.33 |  | 🟢 0.29 |  |
+| 100,000 numbers to NumPy | 🟢 0.31 |  | 🟢 0.32 |  |
 
-A sum of two short numbers takes about 80 nanoseconds. Most of that goes into making an object for
-Python and freeing it again, not into the sum.
+Most of the time of a short sum goes into making an object for Python and freeing it again, not into the
+sum.
 
 </details>
 
@@ -408,13 +432,14 @@ the rounding for all operations.
   them are built to be nasty: exact results, ties, a hair beside a tie, the ends of the exponent range.
   Every bit, every direction and every flag is the same.
 - **Small numbers are checked completely.** All pairs of numbers of up to 6 bits, over a few exponents
-  and in all five roundings, are compared with exact fractions. With their relatives, that makes 24
-  million results in each test run.
-- **The tests are tested.** `tests/break.py` plants dozens of mistakes in the code, one at a time, and
-  looks whether a test notices.
+  and in all five roundings, are compared with exact fractions. With triples, remainders and other
+  relatives, that makes 61 million results in each test run.
+- **The tests are tested.** `tests/break.py` plants more than 100 mistakes in the code, one at a time,
+  and looks whether a test notices. Every file with code has at least one.
 - **The proofs are next to the code.** Whoever changes a loop sees what its error may be, and why.
 
-`./compare` also turned up a few faults in MPFR itself, such as flags that are not raised. They are in
+`./compare` also turned up a few faults in MPFR itself. Some flags are not raised, for example, and a
+tiny `a * b + c * d` can become 0 where the smallest number would be closer. They are in
 [`faults.rs`](crates/plimsoll-bench/src/faults.rs), each with its proof, and are counted apart.
 
 ## 🔧 Work on it
@@ -641,7 +666,7 @@ tuning, and none is ever changed or removed.
 ```
 
 **Other platforms.** `./platforms` runs the tests on everything that this machine can imitate, and on
-Windows if it is started inside of it. Each platform answers the same 100,000 random questions, and the
+Windows itself if you start it in WSL. Each platform answers the same 100,000 random questions, and the
 hash of all answers has to be the same everywhere.
 
 ```sh
