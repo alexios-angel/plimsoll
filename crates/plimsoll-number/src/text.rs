@@ -20,9 +20,12 @@ use std::fmt;
 /// The digits of a number to some base, as ±0.digits * base^exponent.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Text {
+    /// Whether the number is regular, zero, infinite or NaN.
+    pub kind: Kind,
     /// Whether there is a minus in front.
     pub is_negative: bool,
-    /// The digits as characters, or `nan` or `inf`.
+    /// The digits as characters. Infinity and NaN are `inf` and `nan`, or `@inf@` and `@nan@` above base 16, where the
+    /// letters could be digits.
     pub digits: String,
     /// The exponent, for the same base.
     pub exponent: i64,
@@ -30,9 +33,11 @@ pub struct Text {
     pub base: u8,
 }
 
-/// The way in which Python writes a `float`: 0.0001 and 123.0, but 1e-05 and 1e+16. Numbers with more digits than a
-/// double can have are written out as long as that doesn't take zeros that stand for unknown digits. Above base 10,
-/// where `e` can be a digit, there is an `@` in front of the exponent, which is always decimal.
+/// Written like a `float` in Python: 0.0001 and 123.0, but 1e-05 and 1e+16.
+///
+/// Only numbers below 0.0001 and those with more than 16 digits before the point have an exponent. A text of more than
+/// 17 digits doesn't need one either, if its digits reach up to the point. Above base 10, where `e` can be a digit,
+/// there is an `@` in front of the exponent. It is always decimal.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, to_text};
@@ -43,17 +48,16 @@ pub struct Text {
 /// ```
 impl fmt::Display for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Text { is_negative, ref digits, exponent, base } = *self;
+        let Text { kind, is_negative, ref digits, exponent, base } = *self;
         if is_negative {
             f.write_str("-")?;
         }
-        if digits == "inf" || digits == "nan" {
+        if matches!(kind, Kind::Nan | Kind::Infinite) {
             return f.write_str(digits);
         }
         let count = digits.len();
         // How many digits are before the point. Zero has one, too.
-        let is_zero = digits.bytes().all(|digit| digit == b'0');
-        let before = if is_zero { 1 } else { exponent };
+        let before = if kind == Kind::Zero { 1 } else { exponent };
         if before > -4 && before <= 0 {
             return write!(f, "0.{}{digits}", "0".repeat(before.unsigned_abs() as usize));
         }
@@ -62,13 +66,13 @@ impl fmt::Display for Text {
             return match digits.split_at_checked(before) {
                 Some((whole, part)) if !part.is_empty() => write!(f, "{whole}.{part}"),
                 // Not by asking for a width: that panics above 65,535.
-                _ => write!(f, "{digits}{}.0", "0".repeat(before - count)),
+                _ => write!(f, "{digits}{}.0", "0".repeat(before.saturating_sub(count))),
             };
         }
-        let (first, rest) = digits.split_at(1);
+        let (first, rest) = digits.split_at_checked(1).unwrap_or((digits, ""));
         let point = if rest.is_empty() { "" } else { "." };
         let mark = if base > 10 { '@' } else { 'e' };
-        write!(f, "{first}{point}{rest}{mark}{:+03}", before - 1)
+        write!(f, "{first}{point}{rest}{mark}{:+03}", before.saturating_sub(1))
     }
 }
 
@@ -128,14 +132,45 @@ fn check_base(base: u8) -> Result<()> {
 /// ```
 pub fn digits_needed(precision: u64, base: u8) -> Result<usize> {
     check_base(base)?;
+    // No memory holds so many bits.
+    if precision > 1 << 56 {
+        return Err(Error::Stopped(Stop::Memory));
+    }
     let count = if base.is_power_of_two() {
-        1 + (precision.saturating_sub(1)).div_ceil(u64::from(base.ilog2()))
+        precision.saturating_sub(1).div_ceil(u64::from(base.ilog2()))
     } else {
-        // This is never a whole number, and a double is close enough for all precisions that fit into
-        // memory. The table of fractions in the tests shows how close it can come.
-        1 + (precision as f64 / f64::from(base).log2()).ceil() as u64
+        places_above(precision, base)?
     };
-    usize::try_from(count).map_err(|_| Error::Stopped(Stop::Memory))
+    usize::try_from(count + 1).map_err(|_| Error::Stopped(Stop::Memory))
+}
+
+/// The smallest count for which base^count is above 2^bits, if the base is no power of two.
+fn places_above(bits: u64, base: u8) -> Result<u64> {
+    let quotient = bits as f64 / f64::from(base).log2();
+    // The double is right to about 2^-51 of its size. Nearly always, both ends of that give the same count. Close to a
+    // whole number they don't, as for 78,199,576 bits to the base 7. Then the powers themselves decide.
+    let error = 2e-15 * quotient;
+    let mut count = (quotient - error).ceil() as u64;
+    let most = (quotient + error).ceil() as u64;
+    while count < most && !is_above(base, count, bits)? {
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// Whether base^count is above 2^bits. This ends, because the two are never equal.
+fn is_above(base: u8, count: u64, bits: u64) -> Result<bool> {
+    let c = Context::new(1)?;
+    let mut size = 3;
+    loop {
+        let (power, twos) = power_of(base, count as i64, size, &c)?;
+        // If all numbers that it may stand for are rounded down to the same one, none of them is on the other side of
+        // a power of two.
+        if power.is_certain(1, Round::Down) {
+            return Ok(power.part().exponent.saturating_add(twos) > bits as i64);
+        }
+        size += 1;
+    }
 }
 
 /// The first digits of a number to some base, rounded as the context says, and the direction. Without a
@@ -158,7 +193,8 @@ pub fn to_text(
 ) -> Result<(Text, Ordering)> {
     check_base(base)?;
     let is_negative = x.is_negative;
-    let plain = |digits: String| Text { is_negative, digits, exponent: 0, base };
+    let plain = |digits: String| Text { kind: x.kind, is_negative, digits, exponent: 0, base };
+    let word = |word: &str| plain(if base > 16 { format!("@{word}@") } else { word.into() });
     let count = match count {
         None => digits_needed(x.precision, base)?,
         Some(0) => return Err(Error::invalid("a text needs at least one digit")),
@@ -167,9 +203,10 @@ pub fn to_text(
     match x.kind {
         Kind::Nan => {
             c.flags.nan = true;
-            return Ok((plain("nan".into()), Equal));
+            // Its sign means nothing, and Python doesn't write it either.
+            return Ok((Text { is_negative: false, ..word("nan") }, Equal));
         }
-        Kind::Infinite => return Ok((plain("inf".into()), Equal)),
+        Kind::Infinite => return Ok((word("inf"), Equal)),
         // No memory holds so many, and no list may have more than isize::MAX bytes, which is 2 GB on a 32-bit system.
         // Below that, there is room for sums and products with this count.
         _ if count as u64 > 1 << 56 || isize::try_from(count).is_err() => {
@@ -188,7 +225,7 @@ pub fn to_text(
         None => places_of(x.part(), base, count, before, c)?,
     };
     c.flags.inexact |= direction != Equal;
-    Ok((Text { is_negative, digits: in_letters(places, base)?, exponent, base }, direction))
+    Ok((Text { exponent, ..plain(in_letters(places, base)?) }, direction))
 }
 
 /// How many digits a number has before the point. It is only a guess, from the logarithm of its first digits.
@@ -205,7 +242,7 @@ fn in_letters(mut places: Vec<u8>, base: u8) -> Result<String> {
         let letters = letters(base);
         places.iter_mut().for_each(|place| *place = letters[usize::from(*place)]);
     }
-    String::from_utf8(places).map_err(|_| Error::invalid("all digits are letters of ASCII"))
+    String::from_utf8(places).map_err(|_| Error::invalid("a digit is not an ASCII character"))
 }
 
 /// The first `count` digits as numbers, the exponent of the base, and the direction.
@@ -315,7 +352,7 @@ enum Scaled {
 impl Scaled {
     /// From a number that was rounded to a whole one.
     fn whole(x: Float, direction: Ordering, c: &mut Context) -> Result<Scaled> {
-        // There is one list more than this counts for only as long as it takes to copy it.
+        // For a moment there is one copy more than this counts: `to_integer` makes it.
         let room = c.limits.room(8 * x.digits().len())?;
         let ((_, digits), _) = to_integer(&x, c)?;
         Ok(Scaled::Whole(digits, room, direction))
@@ -451,8 +488,8 @@ fn quick_shortest(x: &Float, base: u8, enough: usize, c: &Context) -> Result<Opt
     // The guess before the point can be one too high.
     let zeros = places.iter().take_while(|&&place| place == 0).count();
     places.drain(..zeros);
-    let digits = in_letters(places, base)?;
-    Ok(Some(Text { is_negative: x.is_negative, digits, exponent: exponent - zeros as i64, base }))
+    let (digits, exponent) = (in_letters(places, base)?, exponent - zeros as i64);
+    Ok(Some(Text { kind: x.kind, is_negative: x.is_negative, digits, exponent, base }))
 }
 
 fn is_power_of_two(digits: &[u64]) -> bool {
@@ -460,7 +497,8 @@ fn is_power_of_two(digits: &[u64]) -> bool {
     top == 1 << 63 && others.iter().all(|&digit| digit == 0)
 }
 
-/// The same for all numbers and bases: tries one length after the other, and reads each text back.
+/// The same for all numbers and bases. It reads texts back to see whether they are long enough: first ones that get
+/// shorter in growing steps, and then those in the middle between a length that is enough and one that isn't.
 fn search_shortest(x: &Float, base: u8, mut enough: usize, c: &Context) -> Result<Text> {
     let mut inner = c.inner(x.precision)?;
     let mut try_count = |count: usize| -> Result<Option<Text>> {
@@ -492,7 +530,7 @@ fn search_shortest(x: &Float, base: u8, mut enough: usize, c: &Context) -> Resul
     }
     match best {
         Some(text) => Ok(text),
-        None => try_count(enough)?.ok_or_else(|| Error::invalid("this number has no short text")),
+        None => try_count(enough)?.ok_or_else(|| Error::invalid("no text gives this number back")),
     }
 }
 
@@ -520,8 +558,15 @@ struct Parsed {
     twos: i64,
 }
 
-/// Reads a number to a base from 2 to 62, and rounds it. Base 0 finds out by itself: `0x` means 16, `0b`
-/// means 2, and everything else is decimal. The whole text has to be a number.
+/// Reads a number to a base from 2 to 62, and rounds it as the context says. The whole text has to be a number, but
+/// spaces in front of it don't matter.
+///
+/// - Base 0 finds out by itself: `0x` means 16, `0b` means 2, and everything else is decimal.
+/// - An exponent follows after `e` up to base 10, and after `@` for every base. It is decimal, and counts places of the
+///   base. For the bases 2 and 16 there is also `p`, which counts bits.
+/// - `inf`, `infinity` and `nan` are words up to base 16. Above that, they could be numbers, so it takes `@inf@` and
+///   `@nan@`, which are allowed for every base.
+/// - Up to base 36, `a` and `A` are the same digit. Above that, capital letters come first: `A` is 10, and `a` is 36.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, from_text};
@@ -534,13 +579,15 @@ pub fn from_text(text: &str, base: u8, c: &mut Context) -> Result<(Float, Orderi
     let (x, direction, used) = from_text_start(text, base, c)?;
     if used == 0 || used < text.len() {
         let start: String = text.chars().take(40).collect();
-        return Err(Error::invalid(format!("\"{start}\" is no number to the base {base}")));
+        let rest = if start.len() < text.len() { "..." } else { "" };
+        let base = if base == 0 { String::new() } else { format!(" in base {base}") };
+        return Err(Error::invalid(format!("\"{start}{rest}\" is not a number{base}")));
     }
     Ok((x, direction))
 }
 
-/// Reads a number from the start of a text, and says how many bytes belong to it. If it is none, the
-/// result is 0 and no byte.
+/// Reads a number from the start of a text like [`from_text`], and says how many bytes belong to it. If the text starts
+/// with something else, the number is 0, and so is the count.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, from_text_start};
@@ -719,7 +766,7 @@ impl Parsed {
         start + count
     }
 
-    /// The nearest number to 0.places * base^exponent * 2^twos.
+    /// 0.places * base^exponent * 2^twos, rounded as the context says.
     fn round(&self, out: &mut Float, c: &mut Context) -> Result<Ordering> {
         // More bits than any exponent has mean that the result is far out of range.
         let size = self.exponent as f64 * f64::from(self.base).log2() + self.twos as f64;

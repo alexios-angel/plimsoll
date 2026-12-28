@@ -341,8 +341,13 @@ operations! {
         get_str ToText, |q, c| {
             let count = usize::try_from(q.integers[1]).ok().filter(|&count| count > 0);
             let (text, _) = to_text(&q.floats[0], q.integers[0] as u8, count, c)?;
-            let sign = if text.is_negative && text.digits != "nan" { "-" } else { "" };
-            Ok(Answer { text: format!("{sign}{}", text.digits), ..integer(text.exponent)? })
+            let sign = if text.is_negative { "-" } else { "" };
+            let digits = match text.kind {
+                Kind::Nan => "nan",
+                Kind::Infinite => "inf",
+                _ => &text.digits,
+            };
+            Ok(Answer { text: format!("{sign}{digits}"), ..integer(text.exponent)? })
         };
         strtofr Text, |q, c| {
             let (x, direction, used) = from_text_start(&q.text, q.integers[0] as u8, c)?;

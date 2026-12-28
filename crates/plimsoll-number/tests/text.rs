@@ -174,11 +174,71 @@ fn odd_texts() {
     assert!(from_text("1", 1, &mut c).is_err() && from_text("1", 63, &mut c).is_err());
 }
 
+/// From base 24 on, `nan` is a number like any other, and so is `inf`.
+#[test]
+fn words_are_not_taken_for_digits() {
+    let mut c = Context::new(53).unwrap();
+    for base in 2..=62 {
+        for x in [Float::nan(), Float::infinity(false), Float::infinity(true)] {
+            let text = to_shortest_text(&x, base, &c).unwrap().to_string();
+            let back = from_text(&text, base, &mut c).unwrap().0;
+            assert_eq!((back.kind(), back.is_negative()), (x.kind(), x.is_negative()), "{text}");
+        }
+        for word in ["nan", "inf", "infinity"] {
+            let Ok((x, _)) = from_text(&format!("{word}@0"), base, &mut c) else { continue };
+            let text = to_shortest_text(&x, base, &c).unwrap();
+            assert!(x.is_regular() && text.to_string().starts_with(word), "{text} in base {base}");
+            assert_eq!(from_text(&text.to_string(), base, &mut c).unwrap().0, x, "{text}");
+        }
+    }
+}
+
+/// So many bits need just over or just under a whole number of digits. A double can't always tell which: the first
+/// seven precisions came out one digit wrong when only doubles were asked. The counts were computed with 80 digits.
+#[test]
+fn precisions_that_nearly_fill_their_digits() {
+    for (base, precision, digits) in [
+        (3, 272_500_658, 171_928_775),
+        (3, 630_138_897, 397_573_381),
+        (6, 444_429_431, 171_928_775),
+        (7, 78_199_576, 27_855_253),
+        (10, 990_482_325, 298_164_892),
+        (10, 1_578_339_557, 475_127_552),
+        (11, 281_560_832, 81_389_335),
+        (23, 171_474_170, 37_906_893),
+        (36, 2_055_424_552, 397_573_381),
+        (50, 1_340_775_782, 237_563_777),
+        (62, 346_001_545, 58_110_539),
+        (3, 1054, 666),
+        (3, 24727, 15603),
+        (10, 2136, 645),
+        (10, 13301, 4005),
+        (10, 28738, 8653),
+    ] {
+        assert_eq!(digits_needed(precision, base), Ok(digits), "{precision} bits in base {base}");
+    }
+}
+
+/// All fields are public, so a text can hold what no function would write. It still has to be printed somehow.
+#[test]
+fn texts_made_by_hand() {
+    for (digits, exponent) in
+        [("é", 100), ("é", 3), ("", 0), ("", 5), ("1", i64::MIN), ("12345", i64::MAX), ("nan", 1)]
+    {
+        for kind in [Kind::Regular, Kind::Zero, Kind::Infinite, Kind::Nan] {
+            let text = Text { kind, is_negative: false, digits: digits.into(), exponent, base: 10 };
+            assert!(text.to_string().replace('.', "").contains(digits), "{text}");
+        }
+    }
+}
+
 /// The padding of Rust's formats panics above 65,535.
 #[test]
 fn long_numbers_are_written_out() {
     let digits = "7".repeat(100_000);
-    let text = |exponent| Text { is_negative: true, digits: digits.clone(), exponent, base: 10 };
+    let kind = Kind::Regular;
+    let text =
+        |exponent| Text { kind, is_negative: true, digits: digits.clone(), exponent, base: 10 };
     assert_eq!(text(100_000).to_string(), format!("-{digits}.0"));
     assert_eq!(text(99_999).to_string(), format!("-{}.7", &digits[1..]));
     assert_eq!(text(-3).to_string(), format!("-0.000{digits}"));
