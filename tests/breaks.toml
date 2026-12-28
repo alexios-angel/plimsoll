@@ -52,6 +52,27 @@ new = "const LONG: usize = 1 << 62;"
 test = "plimsoll-number --test memory"
 
 [[break]]
+why = "a precision may be too large for any memory"
+file = "crates/plimsoll-number/src/context.rs"
+old = "            count if count > isize::MAX as usize / 64 => Err(Error::Stopped(Stop::Memory)),"
+new = ""
+test = "plimsoll-number --test limits absurd"
+
+[[break]]
+why = "a text may have more places than fit into any memory"
+file = "crates/plimsoll-number/src/text.rs"
+old = "        _ if count as u64 > 1 << 56 => return Err(Error::Stopped(Stop::Memory)),"
+new = ""
+test = "plimsoll-number --test limits absurd"
+
+[[break]]
+why = "a number may have an exponent that no range allows"
+file = "crates/plimsoll-number/src/float.rs"
+old = "        if !(range.min()..=range.max()).contains(&x.exponent) {"
+new = "        if range.min() > range.max() {"
+test = "plimsoll-number --test found"
+
+[[break]]
 why = "an approximation doesn't count the memory of its digits"
 file = "crates/plimsoll-number/src/approximation.rs"
 old = "        let room = limits.room(count.saturating_mul(8))?;"

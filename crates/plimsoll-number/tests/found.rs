@@ -52,6 +52,18 @@ fn a_precision_of_zero_is_refused() {
     assert!(round(&one, &mut c).is_err());
 }
 
+/// Two such numbers have a product whose exponent doesn't fit into a word.
+#[test]
+fn a_number_outside_of_every_range_is_refused() {
+    let (min, max) = (ExponentRange::WIDEST.min(), ExponentRange::WIDEST.max());
+    for exponent in [i64::MIN, min - 3, max - 1, i64::MAX] {
+        assert!(Float::from_digits(false, &[3], exponent).is_err(), "{exponent}");
+    }
+    let ends =
+        [min - 2, max - 2].map(|exponent| Float::from_digits(false, &[3], exponent).unwrap());
+    assert_eq!(ends.map(|x| x.exponent()), [Some(min), Some(max)]);
+}
+
 /// A long number that becomes zero or infinite keeps its memory for later. A sum that looks only at the digits must
 /// not take it for a regular number. A test inside the crate found this before any release did.
 #[test]

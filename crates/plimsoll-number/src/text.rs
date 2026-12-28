@@ -9,7 +9,7 @@ use crate::convert::to_integer;
 use crate::divide::{divide_parts, divide_whole};
 use crate::float::{Float, Kind, Part, digits_for};
 use crate::multiply::multiply_parts;
-use crate::round::{Raw, direction};
+use crate::round::{Raw, direction, unused_bits};
 use plimsoll_base::{Error, Limits, Memory, Result, Room, Stop};
 use plimsoll_digits::{
     Places, add_one_place, fraction_digits, fraction_places, from_radix, to_radix,
@@ -109,6 +109,8 @@ pub fn to_text(
             return Ok((plain("nan".into()), Equal));
         }
         Kind::Infinite => return Ok((plain("inf".into()), Equal)),
+        // No memory holds so many. Below that, there is room for sums and products with this count.
+        _ if count as u64 > 1 << 56 => return Err(Error::Stopped(Stop::Memory)),
         Kind::Zero => {
             let (mut places, _room) = c.limits.plain_list(count)?;
             places.resize(count, 0);
@@ -578,7 +580,8 @@ impl Parsed {
         }
         let whole = from_radix(&self.places, self.base, &c.limits)?;
         let power = self.exponent.saturating_sub(self.places.len() as i64);
-        let mut size = digits_for(c.precision.saturating_add(40));
+        // At least 40 bits more than the result has.
+        let mut size = c.digits()? + usize::from(unused_bits(c.precision) < 40);
         let is_negative = self.is_negative;
         // This ends, because at last all of the power is there, and then nothing is uncertain.
         loop {
@@ -591,7 +594,7 @@ impl Parsed {
                 return divide_whole(out, &whole, part.digits, exponent, is_negative, c);
             }
             let _room = c.limits.room(8 * whole.len())?;
-            let number = Float::from_digits(is_negative, &whole, twos)?;
+            let number = Float::whole(is_negative, &whole, twos)?;
             if factor.is_exact() {
                 return multiply_parts(out, number.part(), part, c);
             }

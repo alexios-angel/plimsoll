@@ -3,7 +3,7 @@
 use crate::add::add_parts;
 use crate::context::{Context, ExponentRange};
 use crate::divide::copy_top;
-use crate::float::{Float, Kind, Part, digits_for};
+use crate::float::{Float, Kind, Part};
 use crate::multiply::Product;
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
@@ -63,8 +63,8 @@ fn root_of_part(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Orderin
 /// The square root, if an approximation is enough to round it. Exact results never are.
 fn root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Option<Ordering>> {
     // One digit more than the result has, and one below that is 0.
-    let count = digits_for(c.precision).saturating_add(1);
-    let mut work = c.work(count.saturating_mul(3).saturating_add(1))?;
+    let count = c.digits()? + 1;
+    let mut work = c.work(3 * count + 1)?;
     let (digits, square) = work.split_at_mut(count + 1);
     copy_even(square, a);
     plimsoll_digits::root_high(&mut digits[1..], square, &c.limits)?;
@@ -89,9 +89,9 @@ fn copy_even(square: &mut [u64], a: Part<'_>) {
 
 /// The square root, from one that is rounded down and what is left over.
 fn exact_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
-    let count = digits_for(c.precision).saturating_add(1);
+    let count = c.digits()? + 1;
     // With an even exponent, the root of the exponent's part is a power of two.
-    let (square, is_cut) = even_digits(a, count.saturating_mul(2), c)?;
+    let (square, is_cut) = even_digits(a, 2 * count, c)?;
     let mut root = c.work(count)?;
     let is_over = plimsoll_digits::square_root(&mut root, &square, &c.limits)?;
     let raw = Raw {
@@ -187,8 +187,8 @@ pub(crate) fn inverse_root_any(out: &mut Float, a: &Float, c: &mut Context) -> R
 /// `1 / sqrt(a)`, if an approximation is enough to round it.
 fn inverse_root_upper(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Option<Ordering>> {
     // One digit more than the result has, and one below that is 0.
-    let count = digits_for(c.precision).saturating_add(1);
-    let mut work = c.work(count.saturating_mul(3).saturating_add(3))?;
+    let count = c.digits()? + 1;
+    let mut work = c.work(3 * count + 3)?;
     let (digits, square) = work.split_at_mut(count + 1);
     copy_even(square, a);
     // The true result is larger than the digits less 1, and by less than 3 units. What was cut off from a, at twice
@@ -210,10 +210,10 @@ fn exact_inverse_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<O
     // Let f be the fraction from 1/4 to 1 that is left when the exponent is even. With n digits for the
     // root, take the root of q = floor(2^(128n - 2) / f), which is below 2^128n. Rounding down twice is
     // the same as rounding down once, so the root is floor(2^(64n - 1) / sqrt(f)).
-    let count = digits_for(c.precision).saturating_add(1);
+    let count = c.digits()? + 1;
     let is_odd = a.exponent & 1 == 1;
     let (fraction, _) = even_digits(a, a.digits.len() + usize::from(is_odd), c)?;
-    let length = count.saturating_mul(2).saturating_add(fraction.len());
+    let length = 2 * count + fraction.len();
     let mut above = c.limits.zeros(length)?;
     above[length - 1] = 1 << 62;
     let (mut square, mut rest) = (c.limits.zeros(2 * count + 1)?, c.limits.zeros(length + 1)?);
@@ -253,7 +253,7 @@ fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Resu
     let (a, b) = if a.exponent < b.exponent { (b, a) } else { (a, b) };
     let gap = a.exponent.abs_diff(b.exponent);
     // The root is above a by less than b^2 / 2a, which is below 2^(ea - 2 * gap).
-    let reach = 64 * (a.digits.len().max(digits_for(c.precision) + 1) as u64);
+    let reach = 64 * (a.digits.len().max(c.digits()? + 1) as u64);
     if gap >= reach.div_ceil(2) {
         return c.round_beside(out, Part { is_negative: false, ..a }, true);
     }

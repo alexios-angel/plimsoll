@@ -1,7 +1,7 @@
 //! Sums and differences.
 
 use crate::context::Context;
-use crate::float::{Float, Kind, Part, digits_for};
+use crate::float::{Float, Kind, Part};
 use crate::round::{Below, Raw};
 use crate::short::with_count;
 use plimsoll_base::{Memory, Result};
@@ -94,7 +94,7 @@ pub(crate) fn add_any(
     c: &mut Context,
 ) -> Result<Ordering> {
     if a.kind == Kind::Regular && b.kind == Kind::Regular {
-        let count = digits_for(c.precision);
+        let count = c.digits()?;
         let (x, y) = (a.part(), Part { is_negative, ..b.part() });
         if x.digits.len() == count
             && y.digits.len() == count
@@ -189,7 +189,7 @@ impl Context {
         let empty = digits.len();
         let digits = plimsoll_digits::trim(digits);
         let exponent = exponent.saturating_sub(64 * (empty - digits.len()) as i64);
-        let count = digits.len().max(digits_for(self.precision)) + 2;
+        let count = digits.len().max(self.digits()?) + 2;
         let mut work = self.work(count)?;
         work[count - digits.len()..].copy_from_slice(digits);
         subtract_one(&mut work);
@@ -286,7 +286,7 @@ pub(crate) fn add_parts(
     let gap = a.exponent.abs_diff(b.exponent);
     // If b lies below the last digit of a and below a whole digit after the result, it only counts as
     // "tiny". This also bounds the memory that the other case needs.
-    let reach = a.digits.len().max(digits_for(c.precision) + 1);
+    let reach = a.digits.len().max(c.digits()? + 1);
     if gap / 64 >= reach as u64 {
         return c.round_beside(out, a, a.is_negative == b.is_negative);
     }

@@ -2,7 +2,7 @@
 
 use crate::context::Context;
 use crate::convert::clamp;
-use crate::float::{Float, Kind, Part, digits_for};
+use crate::float::{Float, Kind, Part};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::Result;
@@ -63,8 +63,8 @@ pub(crate) fn divide_whole_any(
     c: &mut Context,
 ) -> Result<Ordering> {
     let _room = c.limits.room(a.len().saturating_add(b.len()).saturating_mul(8))?;
-    let a = Float::from_digits(is_negative, a, exponent)?;
-    let b = Float::from_digits(false, b, 0)?;
+    let a = Float::whole(is_negative, a, exponent)?;
+    let b = Float::whole(false, b, 0)?;
     divide_parts(out, a.part(), b.part(), c)
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn divide_parts(
     c: &mut Context,
 ) -> Result<Ordering> {
     // Short divisors have fast exact quotients.
-    if b.digits.len() >= digits_for(c.precision)
+    if b.digits.len() >= c.digits()?
         && let Some(direction) = divide_upper(out, a, b, c)?
     {
         return Ok(direction);
@@ -121,9 +121,9 @@ fn divide_upper(
     c: &mut Context,
 ) -> Result<Option<Ordering>> {
     // One digit more than the result has.
-    let count = digits_for(c.precision).saturating_add(1);
-    let size = count.saturating_add(1);
-    let mut work = c.work(size.saturating_mul(5))?;
+    let count = c.digits()? + 1;
+    let size = count + 1;
+    let mut work = c.work(5 * size)?;
     let (rest, others) = work.split_at_mut(count + size);
     let (divisor, digits) = others.split_at_mut(size);
     let digits = &mut digits[..size];
@@ -165,7 +165,7 @@ pub(crate) fn divide_with_rest(
     c: &mut Context,
 ) -> Result<Ordering> {
     // One digit more than the result has, and one at the top that is 0 or 1.
-    let count = digits_for(c.precision).saturating_add(2);
+    let count = c.digits()? + 2;
     let length = b.digits.len() + count - 1;
     let mut above = c.limits.list(length)?;
     let missing = length.saturating_sub(a.digits.len());

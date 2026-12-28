@@ -2,7 +2,7 @@
 
 use crate::add::add_parts;
 use crate::context::Context;
-use crate::float::{Float, INLINE, Kind, Part, digits_for};
+use crate::float::{Float, INLINE, Kind, Part};
 use crate::round::{Raw, is_settled};
 use crate::short::with_count;
 use plimsoll_base::{Memory, Result};
@@ -58,7 +58,7 @@ pub(crate) fn multiply_parts(
     b: Part<'_>,
     c: &mut Context,
 ) -> Result<Ordering> {
-    let count = digits_for(c.precision);
+    let count = c.digits()?;
     if count > INLINE
         && a.digits.len() == count
         && b.digits.len() == count

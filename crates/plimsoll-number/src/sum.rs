@@ -64,8 +64,8 @@ pub fn dot(a: &[Float], b: &[Float], c: &mut Context) -> Result<(Float, Ordering
     let mut out = Float::default();
     let mut seen = Seen::default();
     for (a, b) in a.iter().zip(b) {
-        let digits = digits_for(a.precision) + digits_for(b.precision);
-        // Two exponents have room in one word. Those of numbers that aren't regular don't count.
+        // Neither the precisions nor the exponents of numbers that aren't regular count, so they may be anything.
+        let digits = digits_for(a.precision).wrapping_add(digits_for(b.precision));
         let exponent = a.exponent.wrapping_add(b.exponent);
         seen.see(product_kind(a, b), a.is_negative != b.is_negative, exponent, digits);
     }

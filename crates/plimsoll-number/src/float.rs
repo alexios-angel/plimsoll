@@ -1,7 +1,8 @@
 //! The number itself.
 
-use crate::context::no_precision;
-use plimsoll_base::{Limits, Result};
+use crate::context::{ExponentRange, no_precision};
+use crate::convert::clamp;
+use plimsoll_base::{Error, Limits, Result};
 
 /// A binary floating-point number of a fixed precision, or an infinity, or NaN.
 ///
@@ -167,7 +168,7 @@ impl Float {
 
     /// Exactly the whole number with these digits, the lowest first, times 2^exponent.
     ///
-    /// It fails if there is not enough memory.
+    /// It fails if there is not enough memory, or if the exponent is outside of [`ExponentRange::WIDEST`].
     ///
     /// ```
     /// use plimsoll_number::{Float, Round};
@@ -175,6 +176,17 @@ impl Float {
     /// assert_eq!(x.to_f64(Round::Nearest), -1.5);
     /// ```
     pub fn from_digits(is_negative: bool, digits: &[u64], exponent: i64) -> Result<Float> {
+        let x = Float::whole(is_negative, digits, exponent)?;
+        let range = ExponentRange::WIDEST;
+        if !(range.min()..=range.max()).contains(&x.exponent) {
+            return Err(Error::invalid("the exponent of this number is out of range"));
+        }
+        Ok(x)
+    }
+
+    /// The same for a step on the way to a result. An exponent that is out of every range stays there. The caller counts
+    /// the memory.
+    pub(crate) fn whole(is_negative: bool, digits: &[u64], exponent: i64) -> Result<Float> {
         let digits = plimsoll_digits::trim(digits);
         let Some(&top) = digits.last() else { return Ok(Float::zero(is_negative)) };
         let mut result = Float::default();
@@ -183,7 +195,7 @@ impl Float {
         plimsoll_digits::shift_left(to, digits, shift);
         let bits = 64 * digits.len() as u64;
         result.precision = bits;
-        result.exponent = exponent.saturating_add_unsigned(bits - u64::from(shift));
+        result.exponent = clamp(exponent.saturating_add_unsigned(bits - u64::from(shift)));
         result.kind = Kind::Regular;
         result.is_negative = is_negative;
         Ok(result)

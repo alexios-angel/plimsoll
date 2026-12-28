@@ -1,7 +1,8 @@
 //! What a call needs to know besides its operands: precision, rounding, exponent range and limits. It also
 //! collects the flags. MPFR keeps all of this in global variables. Here it belongs to the caller.
 
-use plimsoll_base::{Error, Limits, Memory, Result};
+use crate::float::digits_for;
+use plimsoll_base::{Error, Limits, Memory, Result, Stop};
 
 /// To which neighbour a result is rounded that lies between two numbers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
@@ -169,6 +170,17 @@ impl Context {
             limits: Limits::none(),
             work: Vec::new(),
         })
+    }
+
+    /// How many digits a result has. A precision of 0 is an error, and so is one that no memory can hold. That leaves
+    /// room for sums and products of such counts.
+    #[inline(always)]
+    pub(crate) fn digits(&self) -> Result<usize> {
+        match digits_for(self.precision) {
+            0 => Err(no_precision()),
+            count if count > isize::MAX as usize / 64 => Err(Error::Stopped(Stop::Memory)),
+            count => Ok(count),
+        }
     }
 
     /// A context for a step on the way to a result: with the same limits, but with all exponents and flags of its own.
