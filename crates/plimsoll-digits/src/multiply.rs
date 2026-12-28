@@ -2,10 +2,10 @@
 //!
 //! From Sorrel, crates/sorrel-int/src/digits/multiply.rs (Alexios Angel, 2026, LGPL-3.0-or-later).
 
-use crate::add_rows;
-use crate::basic::{add, add_to, difference, multiply_digit, shift_left_in, subtract_from};
+use crate::basic::{add, add_to, difference, multiply_digit, subtract_from};
 use crate::convolution::{Factor, multiply_digits};
 use crate::switch::{KARATSUBA, SQUARE_KARATSUBA, SQUARE_TRANSFORM, TRANSFORM};
+use crate::{ONE_ROW, add_rows, columns};
 use plimsoll_base::{Limits, Result};
 
 /// `a * b` into `out`, which has room for the digits of both.
@@ -83,78 +83,23 @@ fn by_digits(out: &mut [u64], a: &[u64], b: &[u64]) {
         out[a.len()] = multiply_digit(out, a, digit, 0);
         return;
     }
+    let n = b.len();
+    if !ONE_ROW && a.len() < 2 * n && columns::multiply(out, &a[..n], b) {
+        // The rest are rows as long as b.
+        add_rows(&mut out[n..], b, &a[n..]);
+        return;
+    }
     out[..a.len()].fill(0);
     add_rows(out, a, b);
 }
 
-/// The products of different digits come up twice, so they are computed once and doubled.
-///
-/// Row i would have the products of digit i with all that follow, so each row would have another length, and the
-/// processor would guess the end of each loop wrong. Eight rows at a time have the same length up to a triangle,
-/// whose size is known at compile time.
+/// Digit by digit, for fewer than `SQUARE_KARATSUBA` digits.
 fn square_by_digits(out: &mut [u64], a: &[u64]) {
-    let n = a.len();
     #[cfg(all(target_arch = "x86_64", target_feature = "adx", target_feature = "bmi2"))]
-    if n >= 4 {
+    if a.len() >= 4 {
         return crate::square_x86::square_rows(out, a);
     }
-    out.fill(0);
-    for (start, block) in (0..n).step_by(8).zip(a.chunks(8)) {
-        // Rows only get higher, so the digit above each one is still 0.
-        let rest = &a[start + block.len()..];
-        if !rest.is_empty() {
-            add_rows(&mut out[2 * start + 8..], rest, block);
-        }
-        let mut triangle = [0; 16];
-        fill_triangle(&mut triangle, block);
-        add_to(&mut out[2 * start..], &triangle[..2 * block.len()]);
-    }
-    double_and_add_squares(out, a);
-}
-
-/// The products of all pairs of different digits, for up to eight digits.
-fn fill_triangle(out: &mut [u64; 16], a: &[u64]) {
-    fn fill<const N: usize>(out: &mut [u64; 16], a: &[u64]) {
-        let Some(a) = a.first_chunk::<N>() else { return };
-        for i in 0..N {
-            let mut carry = 0;
-            for j in i + 1..N {
-                (out[i + j], carry) = a[i].carrying_mul_add(a[j], out[i + j], carry);
-            }
-            out[i + N] = carry;
-        }
-    }
-    match a.len() {
-        2 => fill::<2>(out, a),
-        3 => fill::<3>(out, a),
-        4 => fill::<4>(out, a),
-        5 => fill::<5>(out, a),
-        6 => fill::<6>(out, a),
-        7 => fill::<7>(out, a),
-        8 => fill::<8>(out, a),
-        _ => {}
-    }
-}
-
-fn double_and_add_squares(out: &mut [u64], a: &[u64]) {
-    shift_left_in(out, 0, 1);
-    let mut carry = false;
-    let mut add_square = |low: &mut u64, high: &mut u64, a: u64| {
-        let square = a.carrying_mul(a, 0);
-        (*low, carry) = low.carrying_add(square.0, carry);
-        (*high, carry) = high.carrying_add(square.1, carry);
-    };
-    // In blocks of known length, the carry can stay in the processor's flag.
-    let ((blocks, last), (digits, rest)) = (out.as_chunks_mut::<8>(), a.as_chunks::<4>());
-    for ([a, b, c, d, e, f, g, h], &[i, j, k, l]) in blocks.iter_mut().zip(digits) {
-        add_square(a, b, i);
-        add_square(c, d, j);
-        add_square(e, f, k);
-        add_square(g, h, l);
-    }
-    for ([low, high], &a) in last.as_chunks_mut::<2>().0.iter_mut().zip(rest) {
-        add_square(low, high, a);
-    }
+    columns::square(out, a);
 }
 
 /// How many digits `balanced` needs to work.

@@ -154,6 +154,32 @@ new = "        self.is_transformed = false;"
 test = "plimsoll-digits --lib"
 
 [[break]]
+why = "products of different digits count only once in a short square"
+file = "crates/plimsoll-digits/src/columns.rs"
+old = "            sum.double();"
+new = ""
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "a digit of a short quotient is guessed although too much is left"
+file = "crates/plimsoll-digits/src/columns.rs"
+old = """            if is_negative || high >= top.value {
+                return false;
+            }"""
+new = """            if is_negative {
+                return false;
+            }
+            let high = high.min(top.value - 1);"""
+test = "plimsoll-digits --lib"
+
+[[break]]
+why = "nobody mends a quotient that is too large"
+file = "crates/plimsoll-digits/src/divide.rs"
+old = "    while is_negative {"
+new = "    while is_negative && false {"
+test = "plimsoll-digits --lib"
+
+[[break]]
 why = "a digit of a quotient stays one too large"
 file = "crates/plimsoll-digits/src/divide.rs"
 old = "    digit.wrapping_sub(u64::from(is_negative))"
@@ -243,10 +269,8 @@ fast = true
 [[break]]
 why = "Karatsuba's method cuts single digits in half"
 file = "crates/plimsoll-digits/src/switch.rs"
-old = """KARATSUBA: usize = either(48, 32);
-pub"""
-new = """KARATSUBA: usize = either(1, 1);
-pub"""
+old = "pub(crate) const KARATSUBA: usize = either(48, 22);"
+new = "pub(crate) const KARATSUBA: usize = either(1, 1);"
 test = "plimsoll-digits --lib"
 
 [[break]]

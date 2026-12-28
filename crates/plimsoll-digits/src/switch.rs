@@ -8,17 +8,20 @@ const fn either(fast: usize, plain: usize) -> usize {
 }
 
 /// Karatsuba's method instead of one row for each digit.
-pub(crate) const KARATSUBA: usize = either(48, 32);
-pub(crate) const SQUARE_KARATSUBA: usize = 48;
+pub(crate) const KARATSUBA: usize = either(48, 22);
+/// Without machine code, the only other way is for up to 17 digits.
+pub(crate) const SQUARE_KARATSUBA: usize = either(48, 18);
 /// The transform instead of Karatsuba's method.
-pub(crate) const TRANSFORM: usize = either(120, 140);
-pub(crate) const SQUARE_TRANSFORM: usize = 160;
+pub(crate) const TRANSFORM: usize = either(120, 170);
+pub(crate) const SQUARE_TRANSFORM: usize = either(160, 200);
 /// Upper halves from a shorter product and two short ones, instead of row by row.
-pub(crate) const MULDERS: usize = either(120, 64);
-pub(crate) const SQUARE_MULDERS: usize = either(24, 16);
+pub(crate) const MULDERS: usize = either(120, 44);
+/// A short quotient that is nearly right and then mended, instead of an exact one from the start. There are only such
+/// quotients for up to 17 digits, so 18 means never.
+pub(crate) const MENDED: usize = either(18, 8);
 /// Division by halves instead of one digit at a time.
-pub(crate) const DIVISION: usize = either(112, 20);
-pub(crate) const SHORT_DIVISION: usize = either(200, 100);
+pub(crate) const DIVISION: usize = either(112, 18);
+pub(crate) const SHORT_DIVISION: usize = either(200, 18);
 /// Division through a reciprocal.
 pub(crate) const NEWTON: usize = either(144, 176);
 /// Reciprocals of roots without a division.

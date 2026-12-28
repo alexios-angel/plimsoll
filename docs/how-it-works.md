@@ -104,9 +104,10 @@ them: multiplying or dividing two of them updates it, by rules that are proven o
 | Length of both numbers | What happens |
 |---|---|
 | up to 256 bits | straight code for 1, 2, 3 and 4 digits |
-| up to about 4,000 bits | digit by digit as in school, but only the upper half |
-| up to about 8,000 bits | the same in the fast build. The plain one makes the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
-| longer | a Fourier transform |
+| up to 1,088 bits | the columns of the upper half, one after the other. The compiler knows each length, so no loop is left |
+| up to about 8,000 bits | row by row as in school, but only the upper half |
+| the same in the plain build, from about 2,800 bits on | the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
+| longer | a Fourier transform, from about 11,000 bits on in the plain build |
 
 **Why only the upper half?** The product of two numbers of n digits has 2n of them, and the lower n are
 going to be rounded away. Leaving them out saves nearly half of the work. What is missing then is less
@@ -115,7 +116,8 @@ product is computed after all.
 
 Where one method takes over from the next is measured, for both builds.
 
-📂 [`multiply.rs`](../crates/plimsoll-digits/src/multiply.rs),
+📂 [`columns.rs`](../crates/plimsoll-digits/src/columns.rs),
+[`multiply.rs`](../crates/plimsoll-digits/src/multiply.rs),
 [`high.rs`](../crates/plimsoll-digits/src/high.rs), and
 [`switch.rs`](../crates/plimsoll-digits/src/switch.rs) for the lengths
 

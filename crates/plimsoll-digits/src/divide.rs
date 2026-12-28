@@ -14,8 +14,8 @@ use crate::basic::{
 use crate::convolution::Factor;
 use crate::fixed::divide_pair;
 use crate::multiply::multiply;
-use crate::switch::{DIVISION, NEWTON, SHORT_DIVISION};
-use crate::{DigitDivisor, subtract_multiple};
+use crate::switch::{DIVISION, MENDED, NEWTON, SHORT_DIVISION};
+use crate::{DigitDivisor, columns, subtract_multiple};
 use plimsoll_base::{Limits, Memory, Result};
 use std::cmp::Ordering;
 
@@ -190,7 +190,7 @@ pub(crate) fn divide_normalized(
 }
 
 /// Divides `rest` by a divisor with its highest bit set. The quotient must fit into `quotient`, whose
-/// length and that of the divisor make up the length of `rest`.
+/// length and that of the divisor make up the length of `rest`. It isn't longer than the divisor.
 fn divide_normal(
     quotient: &mut [u64],
     rest: &mut [u64],
@@ -198,8 +198,18 @@ fn divide_normal(
     top: TopTwo,
     limits: &Limits,
 ) -> Result<()> {
-    let half = quotient.len() / 2;
-    if quotient.len() < DIVISION || divisor.len() < half + 2 {
+    let n = quotient.len();
+    let half = n / 2;
+    // The highest digits of both numbers give a quotient q that is never too small. For the numbers A and D from those
+    // digits, less than the two highest digits of D are left in the columns from n - 1 on. So A < (q + 1) * D, and
+    // since these are whole numbers, digits below them can't change that.
+    if n >= MENDED && divisor.len() > n {
+        let skip = divisor.len() - n - 1;
+        if columns::quotient_high(quotient, &rest[skip..], &divisor[skip..], top) {
+            return subtract_and_mend(quotient, rest, (divisor, divisor), limits);
+        }
+    }
+    if n < DIVISION || divisor.len() < half + 2 {
         divide_by_digits(quotient, rest, divisor, top);
         return Ok(());
     }
@@ -214,6 +224,26 @@ fn divide_normal(
     let (low, high) = quotient.split_at_mut(half);
     divide_half(high, &mut rest[half..], (divisor, half), top, limits)?;
     divide_half(low, &mut rest[..half + divisor.len()], (divisor, half), top, limits)
+}
+
+/// Subtracts a guessed quotient times `part` from the rest, where `part` is what the guess didn't take off yet. If
+/// too little was left, the guess was too large, and is made smaller until the rest isn't below zero any more.
+///
+/// A guess must never be too small. Those that come here are too large by two at most, so the loop ends soon.
+fn subtract_and_mend(
+    quotient: &mut [u64],
+    rest: &mut [u64],
+    (part, divisor): (&[u64], &[u64]),
+    limits: &Limits,
+) -> Result<()> {
+    let mut product = limits.zeros(quotient.len() + part.len())?;
+    multiply(&mut product, quotient, part, limits)?;
+    let mut is_negative = subtract_from(rest, &product);
+    while is_negative {
+        subtract_one(quotient);
+        is_negative = !add_to(rest, divisor);
+    }
+    Ok(())
 }
 
 /// What long divisions by the same number multiply with. For a divisor d with the highest bit set, with its point
@@ -307,14 +337,7 @@ fn divide_half(
         subtract_from(&mut upper[quotient.len()..], high);
         add_to(upper, high);
     }
-    let mut product = limits.zeros(quotient.len() + split)?;
-    multiply(&mut product, quotient, low, limits)?;
-    let mut is_negative = subtract_from(rest, &product);
-    while is_negative {
-        subtract_one(quotient);
-        is_negative = !add_to(rest, divisor);
-    }
-    Ok(())
+    subtract_and_mend(quotient, rest, (low, divisor), limits)
 }
 
 /// Finds one digit of the quotient after the other, as on paper (Knuth, "The Art of Computer
@@ -392,6 +415,9 @@ fn quotient_part(
     limits: &Limits,
 ) -> Result<()> {
     let n = quotient.len();
+    if columns::quotient_high(quotient, rest, divisor, top) {
+        return Ok(());
+    }
     if n < SHORT_DIVISION {
         quotient_by_digits(quotient, rest, divisor, top);
         return Ok(());
@@ -509,7 +535,7 @@ mod tests {
     #[test]
     fn short_quotients_stay_within_their_bound() {
         let mut random = Random::new(4);
-        let mut inexact = 0;
+        let (mut inexact, mut by_columns) = (0, 0);
         for i in 0..6_000 {
             let n = 1
                 + i % 30
@@ -533,8 +559,16 @@ mod tests {
                 subtract_one(&mut a);
             }
             inexact += usize::from(check_high(&a, &d));
+            let top = TopTwo::new(d[n], d[n - 1]);
+            let (mut quotient, mut exact) = (vec![0; n], vec![0; n]);
+            if columns::quotient_high(&mut quotient, &a, &d, top) {
+                by_columns += 1;
+                divide_by_digits(&mut exact, &mut a, &d, top);
+                assert!(compare_same(&quotient, &exact).is_ge(), "too small, {n} digits");
+            }
         }
-        assert!(inexact > 0);
+        // Both ways have to be taken, or one of them isn't tested.
+        assert!(inexact > 0 && (1_500..3_000).contains(&by_columns), "{inexact} {by_columns}");
     }
 
     /// A half divided by these numbers is a little less than one with only half of the digits. So a reciprocal that is

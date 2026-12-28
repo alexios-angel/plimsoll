@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 mod basic;
+mod columns;
 mod convolution;
 mod divide;
 mod divisor;

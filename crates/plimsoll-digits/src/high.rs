@@ -10,8 +10,8 @@
 
 use crate::basic::{add_to, add_two_rows};
 use crate::multiply::{multiply, square};
-use crate::switch::{MULDERS, SQUARE_MULDERS, SQUARE_TRANSFORM, TRANSFORM};
-use crate::{ONE_ROW, add_multiple};
+use crate::switch::{MULDERS, SQUARE_TRANSFORM, TRANSFORM};
+use crate::{ONE_ROW, add_multiple, columns};
 use plimsoll_base::{Limits, Result};
 
 /// The columns of `a * b` from n - 2 on, for two numbers of n digits, n > 1. `out` has room for n + 2 digits. It is
@@ -25,6 +25,9 @@ use plimsoll_base::{Limits, Result};
 /// ```
 pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Result<()> {
     let n = a.len();
+    if columns::multiply_high(out, a, b) {
+        return Ok(());
+    }
     if n < MULDERS {
         by_rows(out, a, b);
         return Ok(());
@@ -65,11 +68,7 @@ pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> 
 /// ```
 pub fn square_high(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     let n = a.len();
-    if n < SQUARE_MULDERS {
-        // A full square leaves out half of the products anyway, and has the faster loop.
-        let mut full = [0; 2 * SQUARE_MULDERS];
-        square(&mut full[..2 * n], a, limits)?;
-        out.copy_from_slice(&full[n - 2..2 * n]);
+    if columns::square_high(out, a) {
         return Ok(());
     }
     if n >= SQUARE_TRANSFORM {
