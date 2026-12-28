@@ -144,7 +144,8 @@ pub fn is_whole(x: &Float) -> bool {
 pub fn fraction_of(x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     let mut out = Float::default();
     if x.is_nan() {
-        return Ok((x.clone(), c.not_a_number(&mut out)));
+        let direction = c.not_a_number(&mut out);
+        return Ok((out, direction));
     }
     if x.is_infinite() || is_whole(x) {
         let direction = c.zero(&mut out, x.is_negative, Equal);

@@ -13,6 +13,7 @@ mod context;
 mod convert;
 mod divide;
 mod float;
+mod fraction;
 mod multiply;
 mod neighbour;
 mod remainder;
@@ -22,18 +23,21 @@ mod sum;
 mod text;
 mod whole;
 
-pub use add::{add, add_to, sub, sub_to};
+pub use add::{add, add_exact, add_to, exact_sub, sub, sub_exact, sub_to};
 pub use compare::{compare, compare_abs, dim, max, min, total_order};
 pub use context::{Context, ExponentRange, Flags, Round};
 pub use convert::*;
 pub use divide::{div, div_to};
 pub use float::{Float, Kind};
+pub use fraction::{
+    Fraction, add_fraction, compare_fraction, div_fraction, mul_fraction, sub_fraction,
+};
 pub use multiply::{fma, fma_to, fmma, fmms, fms, mul, mul_to, sqr, sqr_to};
 pub use neighbour::{next_above, next_below, next_toward};
 pub use plimsoll_base::{Error, Limits, Result, Stop};
 pub use remainder::{fmod, fmod_quotient, remainder, remainder_quotient};
 pub use root::{hypot, rec_sqrt, rec_sqrt_to, sqrt, sqrt_to};
-pub use round::subnormalize;
+pub use round::{check_range, subnormalize};
 pub use sum::{dot, sum};
 pub use text::{Text, digits_needed, from_text, from_text_start, to_shortest_text, to_text};
 pub use whole::{Whole, fraction_of, is_whole, split, to_whole, to_whole_first, to_whole_to};

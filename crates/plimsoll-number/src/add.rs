@@ -101,6 +101,41 @@ fn special_sum(
     })
 }
 
+/// `x + y`, where `y` comes from a type whose zero has no sign, such as a whole number.
+///
+/// Adding such a zero changes nothing, not even the sign of a zero.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, add_exact};
+/// let mut c = Context::new(53).unwrap();
+/// assert!(add_exact(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
+/// ```
+pub fn add_exact(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+    if y.is_zero() { crate::convert::round(x, c) } else { add(x, y, c) }
+}
+
+/// `x - y`, where `y` comes from a type whose zero has no sign.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, sub_exact};
+/// let mut c = Context::new(53).unwrap();
+/// assert!(sub_exact(&Float::zero(true), &Float::from(0), &mut c).unwrap().0.is_negative());
+/// ```
+pub fn sub_exact(x: &Float, y: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+    if y.is_zero() { crate::convert::round(x, c) } else { sub(x, y, c) }
+}
+
+/// `y - x`, where `y` comes from a type whose zero has no sign.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, exact_sub};
+/// let mut c = Context::new(53).unwrap();
+/// assert!(exact_sub(&Float::from(0), &Float::zero(false), &mut c).unwrap().0.is_negative());
+/// ```
+pub fn exact_sub(y: &Float, x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
+    if y.is_zero() { crate::convert::neg(x, c) } else { sub(y, x, c) }
+}
+
 impl Context {
     /// Rounds a number that is known exactly.
     pub(crate) fn round_part(&mut self, out: &mut Float, a: Part<'_>) -> Result<Ordering> {
@@ -120,8 +155,12 @@ impl Context {
         if is_larger {
             return self.finish(out, Raw { is_negative, exponent, digits, is_more: true });
         }
-        // One unit less in a digit that lies below both, and then the tiny bit more.
-        let count = digits.len().max(digits_for(self.precision)) + 1;
+        // One unit less in a digit that lies below both, and then the tiny bit more. Bits that are empty at
+        // the top take room from that digit, so there is a second one.
+        let empty = digits.len();
+        let digits = plimsoll_digits::trim(digits);
+        let exponent = exponent - 64 * (empty - digits.len()) as i64;
+        let count = digits.len().max(digits_for(self.precision)) + 2;
         let mut work = self.work(count)?;
         work[count - digits.len()..].copy_from_slice(digits);
         subtract_one(&mut work);

@@ -308,3 +308,29 @@ pub fn subnormalize(x: &Float, direction: Ordering, c: &mut Context) -> Result<(
     c.precision = precision;
     Ok((out, direction?))
 }
+
+/// Looks at the exponent of a number that was rounded in this direction with a wider exponent range, and
+/// gives what the range of the context makes of it.
+///
+/// ```
+/// use plimsoll_number::{Context, ExponentRange, Float, check_range};
+/// let mut c = Context::new(53).unwrap();
+/// c.exponents = ExponentRange::new(-1073, 1024).unwrap();
+/// let large = Float::from_digits(false, &[1], 2000).unwrap();
+/// let (x, direction) = check_range(&large, std::cmp::Ordering::Equal, &mut c).unwrap();
+/// assert!(x.is_infinite() && direction.is_gt() && c.flags.overflow);
+/// ```
+pub fn check_range(x: &Float, direction: Ordering, c: &mut Context) -> Result<(Float, Ordering)> {
+    let mut out = x.clone();
+    let direction = if x.is_regular() {
+        let precision = std::mem::replace(&mut c.precision, x.precision);
+        let direction = c.check_range(&mut out, direction);
+        c.precision = precision;
+        direction?
+    } else {
+        c.flags.overflow |= x.is_infinite() && direction != Equal;
+        c.flags.inexact |= direction != Equal;
+        direction
+    };
+    Ok((out, direction))
+}

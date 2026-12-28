@@ -59,6 +59,17 @@ pub(crate) fn divide_parts(
     b: Part<'_>,
     c: &mut Context,
 ) -> Result<Ordering> {
+    divide_with_rest(out, a, b, false, c)
+}
+
+/// The quotient of two regular numbers. `is_cut` says that the first one is a little larger than it looks.
+pub(crate) fn divide_with_rest(
+    out: &mut Float,
+    a: Part<'_>,
+    b: Part<'_>,
+    is_cut: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
     // One digit more than the result has, and one at the top that is 0 or 1.
     let count = digits_for(c.precision).saturating_add(2);
     let length = b.digits.len() + count - 1;
@@ -74,7 +85,7 @@ pub(crate) fn divide_parts(
     rest.resize(length + 1, 0);
     plimsoll_digits::divide(&mut quotient, &mut rest, &above, b.digits, &c.limits)?;
     // Digits of a that were cut off are less than one unit of the quotient, like the remainder.
-    let is_more = rest[..b.digits.len()].iter().chain(cut).any(|&digit| digit != 0);
+    let is_more = is_cut || rest[..b.digits.len()].iter().chain(cut).any(|&digit| digit != 0);
     let raw = Raw {
         is_negative: a.is_negative != b.is_negative,
         // Both are fractions, so the quotient has its point below the digit at the top.
