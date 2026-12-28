@@ -184,8 +184,8 @@ impl Float {
         Ok(x)
     }
 
-    /// The same for a step on the way to a result. An exponent that is out of every range stays there. The caller counts
-    /// the memory.
+    /// The same for a step on the way to a result. An exponent that is out of every range stays there. The caller
+    /// counts the memory.
     pub(crate) fn whole(is_negative: bool, digits: &[u64], exponent: i64) -> Result<Float> {
         let digits = plimsoll_digits::trim(digits);
         let Some(&top) = digits.last() else { return Ok(Float::zero(is_negative)) };

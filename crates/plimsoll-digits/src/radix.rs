@@ -199,7 +199,7 @@ impl Chunk {
 
     /// The places of a number below the chunk.
     fn write_chunk(&self, out: &mut [u8], chunk: u64, value: &DigitDivisor) {
-        // As a fraction of the chunk, but too large by at most 1 / B. After k places this has grown to base^k / B, which
+        // As a fraction of the chunk, but too large by at most 1/B. After k places this has grown to base^k/B, which
         // is still less than one unit of the last place of all.
         let mut fraction = value.divide(chunk, 0).0 + 1;
         for place in out {
@@ -215,8 +215,8 @@ impl Chunk {
         let (blocks, last) = places.as_chunks::<8>();
         let mut x = 0;
         for block in blocks {
-            // Eight places at once: neighbours are joined to four numbers of 16 bits, those to two of 32 bits, and those
-            // to one. The first place is in the lowest byte, but it counts most.
+            // Eight places at once: neighbours are joined to four numbers of 16 bits, those to two of 32 bits, and
+            // those to one. The first place is in the lowest byte, but it counts most.
             const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
             const PAIRS: u64 = 0x0000_ffff_0000_ffff;
             let eight = u64::from_le_bytes(*block);

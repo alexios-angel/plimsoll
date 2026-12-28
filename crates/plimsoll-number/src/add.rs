@@ -332,7 +332,7 @@ pub(crate) fn negate(digits: &mut [u64]) {
     add_one(digits);
 }
 
-/// `out = a + b / 2^gap`, or minus, in one pass. `out` has one more digit than a. Says whether the result is below zero.
+/// `out = a + b / 2^gap`, or minus, in one pass. `out` has one more digit than a. Says whether the result is below 0.
 ///
 /// If b reaches below the lowest digit of a, the result is too small by at most one unit of that digit.
 #[inline]

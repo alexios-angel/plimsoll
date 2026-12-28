@@ -42,8 +42,8 @@ pub(crate) fn create<'py>(
     // other alive. A number refers only to its context, and that refers to nothing.
     //
     // SAFETY: this is the type of the class, PyO3 makes all classes with support for the collector, and the thread is
-    // attached to Python, as `py` proves. The function gives a new object that belongs to us, or null with an exception,
-    // and the last call takes care of both.
+    // attached to Python, as `py` proves. The function gives a new object that belongs to us, or null with an
+    // exception, and the last call takes care of both.
     let object = unsafe {
         let object = ffi::PyObject_GC_New::<ffi::PyObject>(Number::type_object_raw(py));
         Bound::from_owned_ptr_or_err(py, object)?

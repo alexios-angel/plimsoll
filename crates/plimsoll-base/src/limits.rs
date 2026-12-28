@@ -208,7 +208,7 @@ impl Limits {
         }
     }
 
-    /// An empty list with room for so many things. It counts as taken for as long as it lives. If it is long, its memory
+    /// An empty list with room for so many things. It counts as taken as long as it lives. If it is long, its memory
     /// is kept for the next one after that.
     ///
     /// ```

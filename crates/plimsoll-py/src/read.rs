@@ -22,8 +22,8 @@ fn made<'a>(x: Float) -> PyResult<Option<Exact<'a>>> {
     Ok(Some(Exact::Float(Cow::Owned(x))))
 }
 
-/// Reads one of our own numbers, an `int`, a `float`, or whatever can tell which fraction it is, such as a `Fraction`, a
-/// `Decimal` and the numbers of NumPy. Everything else is nothing, and so are arrays.
+/// Reads one of our own numbers, an `int`, a `float`, or whatever can tell which fraction it is, such as a `Fraction`,
+/// a `Decimal` and the numbers of NumPy. Everything else is nothing, and so are arrays.
 pub(crate) fn read<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Exact<'a>>> {
     if let Ok(number) = object.cast::<Number>() {
         Ok(Some(Exact::Float(Cow::Borrowed(&number.get().value))))

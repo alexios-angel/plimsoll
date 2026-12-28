@@ -68,7 +68,7 @@ fn long_products_ask_all_the_time() {
     assert!((200..220).contains(&questions), "{questions}");
 }
 
-/// None of these precisions fits into the memory that is allowed. So a result that has digits is an error, and all others
+/// None of these precisions fits into the allowed memory. So a result that has digits is an error, and all others
 /// need no memory.
 #[test]
 fn absurd_precisions_are_refused() {

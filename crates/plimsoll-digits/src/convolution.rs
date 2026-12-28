@@ -120,7 +120,7 @@ impl Shape {
         carry
     }
 
-    /// Cuts up to 64 coefficients out of each quarter of `digits`, from the place `first` on, which is a multiple of 64.
+    /// Cuts up to 64 coefficients out of each quarter of `digits`, from place `first` on, which is a multiple of 64.
     /// Those of the four quarters stand next to each other.
     ///
     /// Here and in `store`, each loop does one simple thing with whole arrays, so that the compiler uses vectors.
@@ -156,11 +156,11 @@ impl Shape {
         }
     }
 
-    /// Undoes the first step, and puts the coefficients together. `out` has 8 sections. What goes above them comes back.
+    /// Undoes the first step and puts the coefficients together. `out` has 8 sections. What goes above them comes back.
     fn store(&self, values: &[Four], out: &mut [u64], limits: &Limits) -> Result<i64> {
         let width = self.width;
         // Adding this rounds a value to a whole number, after the factor that the transform left. The number is then in
-        // the lower bits, plus 2^51. That is a multiple of 2^width, so it doesn't change what is cut off, only the carry.
+        // the lower bits, plus 2^51. This is a multiple of 2^width, so it changes only the carry, not what is cut off.
         let rounder = 1.5 * TWO_52 * (4 * self.blocks) as f64;
         const PLUS: u64 = 1 << 51;
         let offset = rounder.to_bits() - PLUS + (PLUS >> width);

@@ -68,8 +68,8 @@ functions! {
     /// -1, 0 or 1, as x is below, equal to or above zero. The sign of NaN is NaN.
     sign(x) = sign;
 
-    /// What is left of x after y was taken away as often as it goes. The result has the sign of y, as in mpmath and with
-    /// Python's x % y. In MPFR and C it has the sign of x: that is fmodquo(x, y)[0].
+    /// What is left of x after y was taken away as often as it goes. The result has the sign of y, as in mpmath and
+    /// with Python's x % y. In MPFR and C it has the sign of x: that is fmodquo(x, y)[0].
     fmod(x, y) = floor_remainder;
     /// What is left of x after the nearest multiple of y was taken away, as in IEEE 754.
     remainder(x, y) = number::remainder;
@@ -84,7 +84,7 @@ functions! {
     trunc(x) = |x, c| number::to_whole_first(x, Whole::By(Round::Zero), c);
     /// The nearest whole number. Halves go away from zero, as at school.
     round(x) = |x, c| number::to_whole_first(x, Whole::HalfAway, c);
-    /// The next whole number in the direction of rounding= that has as many bits as a result. It is rounded in one step.
+    /// The next whole number in the direction of rounding= with as many bits as a result. It is rounded in one step.
     rint(x) = |x, c: &mut number::Context| number::to_whole(x, Whole::By(c.rounding), c);
     /// x - floor(x), which is never negative. What comes after the point, with the sign of x, is modf(x)[0].
     frac(x) = |x, c| floor_remainder(x, &Float::from(1), c);

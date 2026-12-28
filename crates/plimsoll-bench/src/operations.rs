@@ -248,7 +248,10 @@ operations! {
         set_ui Integers, |q, c| rounded(round(&unsigned(q), c));
         set_si Integers, |q, c| rounded(round(&signed(q), c));
         set_ui_2exp Integers, |q, c| rounded(from_integer(false, &[q.integers[0] as u64], q.integers[1], c));
-        set_si_2exp Integers, |q, c| rounded(from_integer(q.integers[0] < 0, &[q.integers[0].unsigned_abs()], q.integers[1], c));
+        set_si_2exp Integers, |q, c| {
+            let digits = [q.integers[0].unsigned_abs()];
+            rounded(from_integer(q.integers[0] < 0, &digits, q.integers[1], c))
+        };
         set_z_2exp LongInteger, |q, c| {
             let (is_negative, digits) = unhex(&q.text);
             rounded(from_integer(is_negative, &digits, q.integers[0], c))
@@ -316,8 +319,12 @@ operations! {
         cmp_si WithInteger, |q, c| order(compare(&q.floats[0], &signed(q), c));
         cmpabs_ui WithInteger, |q, c| order(compare_abs(&q.floats[0], &unsigned(q), c));
         cmp_d WithDouble, |q, c| order(compare(&q.floats[0], &given_double(q), c));
-        cmp_ui_2exp WithInteger, |q, c| order(compare(&q.floats[0], &power_of_two(q.integers[1], q.integers[0], true)?, c));
-        cmp_si_2exp WithInteger, |q, c| order(compare(&q.floats[0], &power_of_two(q.integers[1], q.integers[0], false)?, c));
+        cmp_ui_2exp WithInteger, |q, c| {
+            order(compare(&q.floats[0], &power_of_two(q.integers[1], q.integers[0], true)?, c))
+        };
+        cmp_si_2exp WithInteger, |q, c| {
+            order(compare(&q.floats[0], &power_of_two(q.integers[1], q.integers[0], false)?, c))
+        };
         min Floats(2), |q, c| rounded(min(&q.floats[0], &q.floats[1], c));
         max Floats(2), |q, c| rounded(max(&q.floats[0], &q.floats[1], c));
         total_order_p Floats(2), |q, _c| truth(total_order(&q.floats[0], &q.floats[1]).is_le());

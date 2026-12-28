@@ -156,7 +156,7 @@ fn square_from<const N: usize, const FROM: usize>(out: &mut [u64], a: &[u64]) ->
 /// The digits of a quotient from the highest one on, as on paper. But there, each digit times the divisor is subtracted
 /// at once. Here, a column is added up only when its turn comes.
 ///
-/// `left` can be too large until then, and so can a digit. That shows as a number below zero in one of the next columns.
+/// `left` can be too large until then, and so can a digit. That shows as a number below 0 in one of the next columns.
 /// At the last column, n - 1, nothing from there on is missing, and what is left is neither below zero nor as large as
 /// the highest two digits of the divisor. The bound of [`quotient_high`](crate::quotient_high) needs no more than that.
 #[inline(never)]

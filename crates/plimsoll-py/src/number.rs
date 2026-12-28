@@ -16,8 +16,8 @@ use std::cmp::Ordering;
 
 /// A binary floating-point number. A context makes it: Context(prec=53).mpf("0.1").
 ///
-/// Its operators round as that context says. The other number has to belong to the same context, or be exact, such as an
-/// int, a float or a Fraction.
+/// Its operators round as that context says. The other number has to belong to the same context, or be exact, such as
+/// an int, a float or a Fraction.
 #[pyclass(frozen, module = "plimsoll", name = "mpf")]
 pub struct Number {
     pub value: Float,
