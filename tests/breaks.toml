@@ -61,8 +61,8 @@ test = "plimsoll-number --test limits absurd"
 [[break]]
 why = "a text may have more places than fit into any memory"
 file = "crates/plimsoll-number/src/text.rs"
-old = "        _ if count as u64 > 1 << 56 => return Err(Error::Stopped(Stop::Memory)),"
-new = ""
+old = "        _ if count as u64 > 1 << 56 || isize::try_from(count).is_err() => {"
+new = "        _ if count == 0 => {"
 test = "plimsoll-number --test limits absurd"
 
 [[break]]

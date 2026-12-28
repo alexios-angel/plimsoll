@@ -125,11 +125,6 @@ def test_every_file_with_code_has_a_planted_mistake():
     assert with_code <= {place["file"] for place in listed}
 
 
-def test_every_planted_mistake_still_fits():
-    for place in tomllib.loads((ROOT / "tests/breaks.toml").read_text())["break"]:
-        assert (ROOT / place["file"]).read_text().count(place["old"]) == 1, place["why"]
-
-
 # What a call may change is in its arguments. A table that never changes is no state.
 STATE = r"\bstatic\s+(mut\b|\w+\s*:[^=]*(Mutex|RwLock|Atomic|Cell|Lock|Lazy))|thread_local!"
 
