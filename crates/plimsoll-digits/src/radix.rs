@@ -61,8 +61,17 @@ pub struct Places {
     pub places: Vec<u8>,
     /// What follows after them, times 2^128.
     pub rest: u128,
-    /// The rest may be too small by less than this. It is below 2^128 in any case.
+    /// The rest may be too small by less than this.
     pub error: u128,
+}
+
+impl Places {
+    /// Whether the places are those of the true fraction. Otherwise that may be so much larger that one more has to be
+    /// added in the last place, as in 0.2999... for 0.3.
+    #[must_use]
+    pub fn is_certain(&self) -> bool {
+        self.rest.checked_add(self.error).is_some()
+    }
 }
 
 impl Power {
@@ -265,12 +274,12 @@ pub fn fraction_digits(count: usize, base: u8) -> usize {
 
 /// The first `count` places of the fraction x / B^n, for the n digits of x. There have to be as many as
 /// [`fraction_digits`] says. The true fraction may be larger by less than `error` units of the last digit, but it is
-/// below 1. If that could change a place, there is no result.
+/// below 1. [`Places::is_certain`] says whether that could change a place.
 ///
 /// ```
 /// use plimsoll_base::Limits;
 /// let half = &mut [0, 1 << 63];
-/// let found = plimsoll_digits::fraction_places(half, 1, 10, 3, &Limits::none()).unwrap().unwrap();
+/// let found = plimsoll_digits::fraction_places(half, 1, 10, 3, &Limits::none()).unwrap();
 /// assert_eq!((found.places, found.rest), (vec![5, 0, 0], 0));
 /// ```
 pub fn fraction_places(
@@ -279,7 +288,7 @@ pub fn fraction_places(
     base: u8,
     count: usize,
     limits: &Limits,
-) -> Result<Option<Places>> {
+) -> Result<Places> {
     let chunk = Chunk::new(base);
     let powers = chunk.powers(x.len() - GUARD, WRITE, limits)?;
     let mut error = u128::from(error) + u128::from(LOSS);
@@ -294,8 +303,7 @@ pub fn fraction_places(
         rest = u128::from(high) << 64 | u128::from(low);
         error = error.saturating_mul(chunk.base.into());
     }
-    let is_certain = rest.checked_add(error).is_some();
-    Ok(is_certain.then_some(Places { places, rest, error }))
+    Ok(Places { places, rest, error })
 }
 
 /// The places of a number to a base, the highest first. Zero has none.
@@ -328,8 +336,10 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     divide(&mut quotient, &mut rest, &above, &below, limits)?;
     let count = all.chunks * chunk.places;
     let found = fraction_places(&mut quotient[..size], 1, base, count, limits)?;
-    let Places { mut places, .. } =
-        found.ok_or_else(|| Error::invalid("a whole number has a last place"))?;
+    if !found.is_certain() {
+        return Err(Error::invalid("a whole number has a last place"));
+    }
+    let Places { mut places, .. } = found;
     let zeros = places.iter().take_while(|&&place| place == 0).count();
     places.drain(..zeros);
     Ok(places)
@@ -419,11 +429,11 @@ mod tests {
                     let mut x = random.digits(size, kind);
                     let (places, rest) = slow_fraction(&x, base, count);
                     let found = fraction_places(&mut x, 1, base, count, &Limits::none()).unwrap();
-                    let Some(found) = found else {
+                    if !found.is_certain() {
                         // Only a rest of nearly 1 may be refused.
                         assert!(rest > u128::MAX - (1 << 80), "{count} places to the base {base}");
                         continue;
-                    };
+                    }
                     assert!(found.places == places, "{count} places to the base {base}");
                     let is_close = found.rest <= rest && rest < found.rest + found.error;
                     assert!(is_close, "{count} places to the base {base}: the rest");

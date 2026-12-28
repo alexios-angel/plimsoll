@@ -529,8 +529,8 @@ test = "plimsoll-number --lib --tests"
 [[break]]
 why = "a text takes a rest of zero for a number that was rounded"
 file = "crates/plimsoll-number/src/text.rs"
-old = "found.filter(|found| found.rest > 0)"
-new = "found"
+old = "found.is_certain() && found.rest > 0 && "
+new = "found.is_certain() && "
 test = "plimsoll-number --lib --tests"
 
 [[break]]
@@ -637,3 +637,17 @@ file = "crates/plimsoll-py/src/write.rs"
 old = '    if *is_negative { size.neg() }'
 new = '    if *is_negative && size.is_none() { size.neg() }'
 test = "pytest tests/test_python.py"
+
+[[break]]
+why = "the shortest text forgets that numbers below a power of two are closer"
+file = "crates/plimsoll-number/src/text.rs"
+old = "{ above / 2.0 } else { above }"
+new = "{ above } else { above }"
+test = "plimsoll-number --lib shortest"
+
+[[break]]
+why = "the shortest text takes the farther one of two"
+file = "crates/plimsoll-number/src/text.rs"
+old = "if (missing < dropped || dropped > below)"
+new = "if (dropped > below)"
+test = "plimsoll-number --lib shortest"

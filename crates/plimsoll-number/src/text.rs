@@ -179,16 +179,19 @@ pub fn to_text(
         }
         Kind::Regular => {}
     }
-    let bits_each = f64::from(base).log2();
-    // The logarithm of x to the base gives its number of digits before the point. It is only a guess.
-    let top = x.part().digits.last().copied().unwrap_or(1 << 63) as f64;
-    let before = ((x.exponent as f64 - 64.0 + top.log2()) / bits_each).floor() as i64 + 1;
+    let before = places_before_the_point(x.part(), base);
     let (places, exponent, direction) = match quick_places(x.part(), base, count, before, c)? {
         Some(found) => found,
         None => places_of(x.part(), base, count, before, c)?,
     };
     c.flags.inexact |= direction != Equal;
     Ok((Text { is_negative, digits: in_letters(places, base)?, exponent, base }, direction))
+}
+
+/// How many digits a number has before the point. It is only a guess, from the logarithm of its first digits.
+fn places_before_the_point(x: Part<'_>, base: u8) -> i64 {
+    let top = x.digits.last().copied().unwrap_or(1 << 63) as f64;
+    ((x.exponent as f64 - 64.0 + top.log2()) / f64::from(base).log2()).floor() as i64 + 1
 }
 
 /// Turns places into letters, in the same memory.
@@ -215,6 +218,34 @@ fn quick_places(
     before: i64,
     c: &Context,
 ) -> Result<Option<Rounded>> {
+    let found = fraction_of(x, base, count, before, c)?;
+    let is_sure = |found: &Places| found.is_certain() && found.rest > 0 && found.places[0] > 0;
+    let Some(Places { mut places, rest, error }) = found.filter(is_sure) else { return Ok(None) };
+    const HALF: u128 = 1 << 127;
+    let grows = match c.rounding.grows(x.is_negative) {
+        Some(grows) => grows,
+        None if rest > HALF => true,
+        None if rest + error <= HALF => false,
+        None => return Ok(None),
+    };
+    let mut exponent = before;
+    if grows && add_one_place(&mut places, base) {
+        // 99.9 became 100.
+        places[0] = 1;
+        exponent += 1;
+    }
+    Ok(Some((places, exponent, direction(grows, x.is_negative))))
+}
+
+/// The first `count` places of |x| / base^before, unless that isn't below 1. Powers of two as a base are left to the
+/// other way, which only has to shift.
+fn fraction_of(
+    x: Part<'_>,
+    base: u8,
+    count: usize,
+    before: i64,
+    c: &Context,
+) -> Result<Option<Places>> {
     if base.is_power_of_two() {
         return Ok(None);
     }
@@ -229,27 +260,7 @@ fn quick_places(
         _ => number.times(&power, size, c)?,
     };
     let Some((digits, error)) = fraction.as_fraction() else { return Ok(None) };
-    let found = fraction_places(digits, error, base, count, &c.limits)?;
-    let Some(Places { mut places, rest, error }) = found.filter(|found| found.rest > 0) else {
-        return Ok(None);
-    };
-    const HALF: u128 = 1 << 127;
-    let grows = match c.rounding.grows(x.is_negative) {
-        Some(grows) => grows,
-        None if rest > HALF => true,
-        None if rest + error <= HALF => false,
-        None => return Ok(None),
-    };
-    if places[0] == 0 {
-        return Ok(None);
-    }
-    let mut exponent = before;
-    if grows && add_one_place(&mut places, base) {
-        // 99.9 became 100.
-        places[0] = 1;
-        exponent += 1;
-    }
-    Ok(Some((places, exponent, direction(grows, x.is_negative))))
+    fraction_places(digits, error, base, count, &c.limits).map(Some)
 }
 
 /// The same for all numbers.
@@ -367,6 +378,87 @@ fn power_of(base: u8, power: i64, size: usize, c: &Context) -> Result<(Approxima
 /// assert_eq!((text.digits.as_str(), text.exponent), ("1", 0));
 /// ```
 pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
+    let enough = digits_needed(x.precision, base)?;
+    if !x.is_regular() {
+        return Ok(to_text(x, base, Some(1), &mut c.inner(x.precision)?)?.0);
+    }
+    match quick_shortest(x, base, enough, c)? {
+        Some(text) => Ok(text),
+        None => search_shortest(x, base, enough, c),
+    }
+}
+
+/// The shortest text without trying one length after the other.
+///
+/// Rounding gives x back from every number that is closer to x than half the way to its neighbour. So `enough` places
+/// are computed once, and then places are dropped from the end for as long as what is dropped, or what is missing to
+/// the next multiple above, is less than that. Both only grow with each place, so the last length that works is the
+/// shortest one.
+///
+/// Lengths are measured in units of the last of the `enough` places, as doubles. There is no result if two of them are
+/// too close to tell which is larger. That includes every tie.
+fn quick_shortest(x: &Float, base: u8, enough: usize, c: &Context) -> Result<Option<Text>> {
+    let part = x.part();
+    let before = places_before_the_point(part, base);
+    let found = fraction_of(part, base, enough, before, c)?;
+    // With an error below 2^-28 units and a precision below 2^30, all doubles here are right to 2^-21 of their size:
+    // the exponent below is a multiple of log2(base) with an error of at most 2^30 * 2^-52, and the rest is far less.
+    let is_exact = |found: &Places| found.error < 1 << 100 && x.precision < 1 << 30;
+    let Some(Places { mut places, rest, .. }) = found.filter(is_exact) else { return Ok(None) };
+    let is_unclear = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (a + b);
+    let fraction = rest as f64 / 2f64.powi(128);
+    // x = top * 2^exponent, and half the way to the number above is 2^(exponent - precision - 1).
+    let top = part.digits.last().copied().unwrap_or(1 << 63) as f64 / 2f64.powi(64);
+    let first = enough.min(30);
+    let size = places[..first].iter().fold(0.0, |x, &place| x * f64::from(base) + f64::from(place));
+    let size = if first == enough { size + fraction } else { size };
+    let scale = (enough - first) as f64 * f64::from(base).log2() - (x.precision + 1) as f64;
+    let above = size / top * scale.exp2();
+    // Below a power of two, numbers are twice as dense.
+    let below = if is_power_of_two(part.digits) { above / 2.0 } else { above };
+
+    // What is dropped, and what is missing. More than FAR is as good as FAR, since `above` is below base^2.
+    const FAR: f64 = 1e9;
+    let (mut dropped, mut missing, mut unit) = (fraction, 1.0 - fraction, 1.0);
+    let mut best = None;
+    for kept in (1..=enough).rev() {
+        if is_unclear(dropped, below) || is_unclear(missing, above) {
+            return Ok(None);
+        }
+        if dropped > below && missing > above {
+            break;
+        }
+        best = Some((kept, dropped, missing));
+        let place = f64::from(places[kept - 1]);
+        dropped = (dropped + place * unit).min(FAR);
+        missing = (missing + (f64::from(base) - 1.0 - place) * unit).min(FAR);
+        unit = (unit * f64::from(base)).min(FAR);
+    }
+    let Some((kept, dropped, missing)) = best else { return Ok(None) };
+    if is_unclear(dropped, missing) {
+        return Ok(None);
+    }
+    places.truncate(kept);
+    let mut exponent = before;
+    // Upwards if that is closer, or if the number below is too far away.
+    if (missing < dropped || dropped > below) && add_one_place(&mut places, base) {
+        places[0] = 1;
+        exponent += 1;
+    }
+    // The guess before the point can be one too high.
+    let zeros = places.iter().take_while(|&&place| place == 0).count();
+    places.drain(..zeros);
+    let digits = in_letters(places, base)?;
+    Ok(Some(Text { is_negative: x.is_negative, digits, exponent: exponent - zeros as i64, base }))
+}
+
+fn is_power_of_two(digits: &[u64]) -> bool {
+    let (&top, others) = digits.split_last().unwrap_or((&0, &[]));
+    top == 1 << 63 && others.iter().all(|&digit| digit == 0)
+}
+
+/// The same for all numbers and bases: tries one length after the other, and reads each text back.
+fn search_shortest(x: &Float, base: u8, mut enough: usize, c: &Context) -> Result<Text> {
     let mut inner = c.inner(x.precision)?;
     let mut try_count = |count: usize| -> Result<Option<Text>> {
         // Below a power of two, numbers are twice as dense as above. So the nearest text can be too far
@@ -383,10 +475,6 @@ pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
         }
         Ok(None)
     };
-    let mut enough = digits_needed(x.precision, base)?;
-    if !x.is_regular() {
-        return Ok(to_text(x, base, Some(1), &mut c.inner(x.precision)?)?.0);
-    }
     let (mut best, mut too_few, mut step) = (None, 0, 1);
     // Most numbers need nearly all digits, so the steps from there are small at first.
     while too_few + 1 < enough {
@@ -670,5 +758,45 @@ impl Parsed {
             }
             size += size / 2 + 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::convert::from_integer;
+    use plimsoll_base::Random;
+
+    /// One pass finds the same shortest text as trying all lengths, and it nearly always finds one.
+    #[test]
+    fn quick_and_searched_shortest_texts() {
+        let mut random = Random::new(11);
+        let (mut quick, mut all) = (0, 0);
+        for round in 0..100_000 {
+            let base = [10, 10, 3, 7, 36, 62, 57][random.word() as usize % 7];
+            let bits = [1, 2, 3, 5, 24, 53, 64, 65, 113, 256, 1000][random.word() as usize % 11];
+            let c = Context::new(bits).unwrap();
+            let exponent = (random.word() % 400) as i64 - 200 - bits as i64;
+            let digits = random.digits(bits.div_ceil(64) as usize, 0);
+            let mut inner = c.inner(bits).unwrap();
+            let x = match round % 5 {
+                // A power of two, whose neighbour below is closer
+                0 => from_integer(false, &[1], exponent, &mut inner).unwrap().0,
+                // The nearest number to a short text
+                1 => {
+                    let text = format!("{}e{}", random.word() % 1000 + 1, random.word() % 40);
+                    from_text(&text, 10, &mut inner).unwrap().0
+                }
+                _ => from_integer(round % 2 == 0, &digits, exponent, &mut inner).unwrap().0,
+            };
+            let enough = digits_needed(bits, base).unwrap();
+            all += 1;
+            let Some(found) = quick_shortest(&x, base, enough, &c).unwrap() else { continue };
+            quick += 1;
+            let searched = search_shortest(&x, base, enough, &c).unwrap();
+            assert_eq!(found, searched, "{x:?} with {bits} bits to the base {base}");
+        }
+        println!("{quick} of {all} without a search");
+        assert!(quick * 100 > all * 95);
     }
 }
