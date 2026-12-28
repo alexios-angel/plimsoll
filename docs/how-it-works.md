@@ -149,11 +149,11 @@ this stays below 1/2:
 
 | Bits in each number | Pieces of the product | Bits in a piece | An error is below |
 |---|---|---|---|
-| 16,384 | 2,048 | 18 | 0.33 |
-| 65,536 | 8,192 | 17 | 0.40 |
-| 1,000,000 | 163,840 | 14 | 0.17 |
-| 100,000,000 | 20,971,520 | 10 | 0.13 |
-| 1,000,000,000 | 268,435,456 | 9 | 0.48 |
+| 16,384 | 2,048 | 18 | 0.29 |
+| 65,536 | 8,192 | 17 | 0.38 |
+| 1,000,000 | 163,840 | 14 | 0.15 |
+| 100,000,000 | 20,971,520 | 11 | 0.45 |
+| 1,000,000,000 | 268,435,456 | 9 | 0.40 |
 
 A test compares the bound with real errors, for pieces that are as large as they can be. The worst one
 reached less than a hundredth of it.

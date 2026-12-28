@@ -226,7 +226,7 @@ fn divide_normal(
     }
     if half >= NEWTON && divisor.len() >= half + 3 {
         let mut inverse = Inverse::new(divisor, quotient.len() - half + 1, limits)?;
-        let mut factor = Factor::new(divisor, divisor.len() + 1, limits)?;
+        let mut factor = Factor::new(divisor, n - half, divisor.len() + 1, limits)?;
         let (low, high) = quotient.split_at_mut(half);
         inverse.divide(high, &mut rest[half..], (divisor, &mut factor))?;
         let rest = &mut rest[..half + divisor.len()];
@@ -268,7 +268,7 @@ fn subtract_and_mend(
 /// To find it, a half is divided by d, which takes an inverse of half as many digits. This is Newton's method; see
 /// section 3.4 of Brent and Zimmermann, "Modern Computer Arithmetic", 2010.
 struct Inverse<'a> {
-    /// k digits, too small by less than 3 + 2 / B units, and never too large.
+    /// k digits, too small by less than 3 units, and never too large.
     digits: Memory<u64>,
     factor: Factor<'a>,
     limits: &'a Limits,
@@ -284,9 +284,10 @@ impl<'a> Inverse<'a> {
         // divisor is a half, the quotient is 1, and `quotient_high` gives the largest number below.
         let divisor = &divisor[divisor.len() - count - 1..];
         quotient_high(&mut digits, &mut half, divisor, limits)?;
-        // Now the true quotient is larger than the digits less 1, and by less than 3.
+        // The digits are too large by at most 2 * k / B units for what `quotient_high` leaves out and 2 / B for the cut,
+        // or too small by less than 2. So with one unit less, they are never too large, and too small by less than 3.
         subtract_from(&mut digits, &[1]);
-        let factor = Factor::new(&digits, 2 * count, limits)?;
+        let factor = Factor::new(&digits, count, 2 * count, limits)?;
         Ok(Inverse { digits, factor, limits })
     }
 
@@ -294,8 +295,8 @@ impl<'a> Inverse<'a> {
     /// than k.
     ///
     /// Let r be `rest` with its point before the first digit. The quotient r / d is 2 * r * (1 / 2d). Using k digits
-    /// of r makes it smaller by less than 2 / B^k, and the inverse by less than 2 * 3.1 / B^k. The result has at
-    /// least one digit less, so **it is at most the true quotient, and lacks less than 1 + 8.2 / B units.**
+    /// of r makes it smaller by less than 2 / B^k, and the inverse by less than 2 * 3 / B^k. The result has at least
+    /// one digit less, so **it is at most the true quotient, and lacks less than 1 + 8 / B units.**
     fn guess(&mut self, quotient: &mut [u64], rest: &[u64]) -> Result<()> {
         let count = self.digits.len();
         if is_half(rest) {
@@ -447,7 +448,7 @@ fn quotient_part(
     let (low, high) = quotient.split_at_mut(half);
     if half >= NEWTON {
         let mut inverse = Inverse::new(divisor, n - half + 1, limits)?;
-        let mut factor = Factor::new(divisor, divisor.len() + 1, limits)?;
+        let mut factor = Factor::new(divisor, n - half, divisor.len() + 1, limits)?;
         inverse.divide(high, &mut rest[half..], (divisor, &mut factor))?;
         // This one is at most the true quotient, and lacks less than 1 + 8 / B units.
         return inverse.guess(low, &rest[..=n + half]);

@@ -77,7 +77,7 @@ pub fn square(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
 }
 
 /// Subtracts `a * b` from `x`, if what is left is known to be a number of at most `count` digits, and not negative.
-/// That takes less time than the whole product. `a` and `b` may not be longer than `count` either.
+/// That takes less time than the whole product. `a` and `b` must be shorter than `count`.
 pub(crate) fn subtract_product(
     x: &mut [u64],
     (a, b): (&[u64], &[u64]),
@@ -85,7 +85,7 @@ pub(crate) fn subtract_product(
     limits: &Limits,
 ) -> Result<()> {
     if a.len().min(b.len()) >= TRANSFORM {
-        return Factor::new(b, count, limits)?.subtract_product(x, a);
+        return Factor::new(b, a.len(), count, limits)?.subtract_product(x, a);
     }
     let mut product = limits.zeros(a.len() + b.len())?;
     multiply(&mut product, a, b, limits)?;

@@ -7,17 +7,19 @@
 //! remainder modulo x^2n + 1, because the one modulo x^n + i is its mirror image. (Percival, "Rapid multiplication
 //! modulo the sum and difference of highly composite numbers", Mathematics of Computation 72, 2003.)
 //!
-//! **Why the result is exact.** The coefficients are whole numbers of both signs, at most 2^(w - 1) in size. Together,
-//! both numbers have at most 2 * n + 4 that aren't 0. So |a| * |b| is at most 2^(2 * w - 2) * (n + 2), and transform.rs
-//! shows that a coefficient of the product is wrong by less than (36 * steps + 21) * 2^-53 times that. [`Shape`] keeps
-//! this below 1/2, and then rounding to a whole number gives the true one.
+//! **Why the result is exact.** The coefficients are whole numbers of both signs, at most 2^(w - 1) in size. A number
+//! of d digits has at most 64 * d / w + 2 that aren't 0: one may be begun and one is for the carry. If both numbers
+//! have t digits together, that is at most 64 * t / w + 4 for both. Since 2 * |a| * |b| is at most |a|^2 + |b|^2, it
+//! follows that |a| * |b| is at most 2^(2 * w - 2) * (32 * t / w + 2). transform.rs shows that a coefficient of the
+//! product is wrong by less than (36 * steps + 21) * 2^-53 times that. [`Shape`] keeps this below 1/2, and then
+//! rounding to a whole number gives the true one.
 
 use crate::basic::{add_to, subtract_from};
 use crate::transform::{FIRST_POWERS, Four, Other, Roots, fuse};
 use plimsoll_base::{Error, Limits, Memory, Result, Stop};
 use std::array::from_fn;
 
-/// No product may have more digits, because the proof ends there. It would need over 30 terabytes.
+/// Two numbers may not have more digits together, because the proof ends there. It would need over 30 terabytes.
 const LONGEST: u64 = 1 << 36;
 
 /// The lengths for one product.
@@ -37,16 +39,20 @@ struct Shape {
 const TWO_52: f64 = (1u64 << 52) as f64;
 
 impl Shape {
-    /// The shortest one that has room for so many digits.
-    fn new(digits: usize) -> Result<Shape> {
-        if digits as u64 > LONGEST {
+    /// The shortest one that has room for so many digits of a product. The two numbers have `both` digits together.
+    /// That is more if only the remainder of the product is wanted.
+    ///
+    /// The loop ends: one bit is exact for all numbers up to `LONGEST`, and then more blocks are always enough.
+    fn new(digits: usize, both: usize) -> Result<Shape> {
+        if digits.max(both) as u64 > LONGEST {
             return Err(Error::Stopped(Stop::Memory));
         }
         let mut blocks = 4;
         loop {
             for (last, blocks) in [(4, blocks), (5, blocks), (3, 2 * blocks)] {
-                let shape = Shape::with(last, blocks);
-                if 8 * shape.section >= digits {
+                if let Some(shape) = Shape::with(last, blocks, both)
+                    && 8 * shape.section >= digits
+                {
                     return Ok(shape);
                 }
             }
@@ -54,17 +60,19 @@ impl Shape {
         }
     }
 
-    fn with(last: usize, blocks: usize) -> Shape {
+    /// The one with the widest coefficients that are still exact. Short transforms have none for very long numbers.
+    fn with(last: usize, blocks: usize, both: usize) -> Option<Shape> {
         let fours = last * blocks;
         let steps = 1 + u64::from(blocks.ilog2().div_ceil(2));
-        // The error is below 1/2 if 2^(2 * width - 2) * bound is below 2^52, and bound is below 2^(1 + its logarithm).
-        let bound = (36 * steps + 21) * (4 * fours as u64 + 2);
-        let mut width = ((53 - bound.ilog2() as usize) / 2).min(18);
-        // Each section begins with a new digit. There are at least 16 fours, so 16 bits are always right.
-        while !(fours * width).is_multiple_of(64) {
-            width -= 1;
-        }
-        Shape { fours, last, blocks, width, section: fours * width / 64 }
+        // The error is below 1/2 if 2^(2 * width - 2) * (36 * steps + 21) * (32 * both / width + 2) is below 2^52. The
+        // 3 is for rounding down.
+        let is_exact = |width: usize| {
+            (36 * steps + 21) * (32 * both as u64 / width as u64 + 3) < 1 << (54 - 2 * width)
+        };
+        // Each section has to begin with a new digit.
+        let fits = |width: usize| (fours * width).is_multiple_of(64);
+        let width = (1..=18).rev().find(|&width| fits(width) && is_exact(width))?;
+        Some(Shape { fours, last, blocks, width, section: fours * width / 64 })
     }
 
     /// Puts the values of a number behind those that are there. `room` has 8 sections.
@@ -264,7 +272,7 @@ pub(crate) fn multiply_digits(
     b: &[u64],
     limits: &Limits,
 ) -> Result<()> {
-    let mut factor = Factor::new(b, out.len(), limits)?;
+    let mut factor = Factor::new(b, a.len(), out.len(), limits)?;
     if !std::ptr::eq(a, b) {
         return factor.multiply(out, a);
     }
@@ -292,9 +300,16 @@ pub(crate) struct Factor<'a> {
 }
 
 impl<'a> Factor<'a> {
-    /// For results of up to `digits` digits. Neither this number nor another one may be longer than that.
-    pub(crate) fn new(number: &[u64], digits: usize, limits: &'a Limits) -> Result<Factor<'a>> {
-        let shape = Shape::new(digits)?;
+    /// For products with numbers of up to `other` digits, whose results have up to `digits` digits. Both numbers must
+    /// be shorter than that, which leaves room for the carry of the highest coefficient.
+    pub(crate) fn new(
+        number: &[u64],
+        other: usize,
+        digits: usize,
+        limits: &'a Limits,
+    ) -> Result<Factor<'a>> {
+        debug_assert!(number.len().max(other) < digits);
+        let shape = Shape::new(digits, number.len() + other)?;
         let mut digits = limits.zeros(8 * shape.section)?;
         let mut values = limits.list(shape.fours)?;
         shape.load(&mut values, number, &mut digits, limits)?;
@@ -403,7 +418,7 @@ mod tests {
         let mut digits = 0;
         while digits < 3000 {
             // The longest product for each shape, and one digit more. Here some coefficients don't fit.
-            digits = 8 * Shape::new(digits + 1).unwrap().section;
+            digits = 8 * Shape::new(digits + 1, digits + 1).unwrap().section;
             for kind in 0..3 {
                 for total in [digits, digits + 1] {
                     let a = random.digits(total / 2, kind);
@@ -417,10 +432,19 @@ mod tests {
         }
     }
 
+    /// The proven bound for the error of a coefficient, if both numbers have so many digits together.
+    fn bound(shape: &Shape, both: usize) -> f64 {
+        let w = shape.width as f64;
+        let steps = 1.0 + ((shape.blocks as f64).log2() / 2.0).ceil();
+        (36.0 * steps + 21.0) * (32.0 * both as f64 / w + 2.0) * (2.0 * w - 2.0 - 53.0).exp2()
+    }
+
     /// Everything that a factor does, for a product plus a small number.
     fn check_factor(b: &[u64], others: [&[u64]; 2], count: usize, small: &[u64]) {
         let limits = Limits::none();
-        let mut factor = Factor::new(b, count, &limits).unwrap();
+        let longest = others.iter().map(|other| other.len()).max().unwrap().max(b.len());
+        let mut factor = Factor::new(b, longest, count, &limits).unwrap();
+        assert!(bound(&factor.shape, b.len() + longest) < 0.5);
         for (a, zeros) in [(b, 0), (others[0], 0), (others[1], 2)] {
             let mut x = schoolbook(a, b);
             // One digit more for the carry.
@@ -446,22 +470,25 @@ mod tests {
         }
     }
 
+    /// For whole products, and for remainders of the longest products that a shape is used for.
     #[test]
     fn shapes_are_exact_and_in_order() {
-        let (mut before, mut digits) = (0, 1);
         let longest = LONGEST.min(isize::MAX as u64 / 8) as usize;
-        while digits <= longest {
-            let shape = Shape::new(digits).unwrap();
-            let (n, w) = (4.0 * shape.fours as f64, shape.width as f64);
-            let steps = 1.0 + ((shape.blocks as f64).log2() / 2.0).ceil();
-            let error = (36.0 * steps + 21.0) * (n + 2.0) * (2.0 * w - 2.0 - 53.0).exp2();
-            assert!(error < 0.5, "{shape:?}: {error}");
-            assert!(8 * shape.section >= digits && shape.fours >= before);
-            before = shape.fours;
-            digits += digits / 9 + 1;
+        for times in [1, 2] {
+            let (mut before, mut digits) = (0, 1);
+            while times * digits <= longest {
+                let both = times * digits;
+                let shape = Shape::new(digits, both).unwrap();
+                assert!(bound(&shape, both) < 0.5, "{shape:?} for {both} digits");
+                assert!(8 * shape.section >= digits && shape.fours >= before);
+                before = shape.fours;
+                digits += digits / 9 + 1;
+            }
         }
         if longest as u64 == LONGEST {
-            assert_eq!(Shape::new(longest + 1), Err(Error::Stopped(Stop::Memory)));
+            for (digits, both) in [(longest + 1, longest), (longest, longest + 1)] {
+                assert_eq!(Shape::new(digits, both), Err(Error::Stopped(Stop::Memory)));
+            }
         }
     }
 
@@ -525,11 +552,14 @@ mod tests {
         let mut random = Random::new(10);
         let mut worst = 0f64;
         for (last, blocks) in [(4, 4), (5, 8), (3, 16), (4, 64), (5, 32), (3, 256), (4, 512)] {
-            let shape = Shape::with(last, blocks);
-            let digits = 4 * shape.section;
-            for kind in 0..3 {
-                let (a, b) = (random.digits(digits, kind), random.digits(digits - 1, kind));
-                worst = worst.max(worst_error(shape, &a, &b));
+            for times in [1, 2] {
+                // Whole products, and remainders of products that are twice as long.
+                let shape = Shape::with(last, blocks, 2 * times * last * blocks).unwrap();
+                let digits = times * 4 * shape.section - 1;
+                for kind in 0..3 {
+                    let (a, b) = (random.digits(digits, kind), random.digits(digits, kind));
+                    worst = worst.max(worst_error(shape, &a, &b));
+                }
             }
         }
         println!("The largest error of a coefficient is {worst:.3} of its bound.");
