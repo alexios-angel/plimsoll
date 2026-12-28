@@ -117,6 +117,16 @@ fn rounds_a_tie_twice(question: &Question, ours: &Answer, theirs: &Answer) -> bo
         && *ours == Answer { text: ours.text.clone(), ..theirs.clone() }
 }
 
+/// An integer minus the same number is exactly 0, and only the sign of this 0 is different.
+fn turns_the_sign_of_zero(question: &Question, ours: &Answer, theirs: &Answer) -> bool {
+    let (zero, direction) = &ours.floats[0];
+    question.integers[0] < 0
+        && zero.is_zero()
+        && !zero.is_negative()
+        && *direction == 0
+        && *theirs == Answer { floats: vec![(zero.clone().negated(), 0)], ..ours.clone() }
+}
+
 const FMMA: &str = "A product that is not zero but lies outside of the exponent range, plus zero, gives 0 without a \
                     flag for overflow or underflow. This happens with tiny products and with huge ones, for \
                     which 0 is even called exact. The product of two numbers other than 0 is not 0, and with \
@@ -170,6 +180,13 @@ pub const FAULTS: &[Fault] = &[
                 && theirs.integer == i64::MIN
                 && *ours == Answer { integer: 0, ..theirs.clone() }
         },
+    },
+    Fault {
+        name: "si_sub",
+        proof: "A negative integer minus the same number gives -0. The manual promises the rules of IEEE 754, \
+                with which it is +0 unless the result is rounded down, and mpfr_sub gives +0 for the same two \
+                numbers. si_op.c adds and then changes the sign, also that of a zero.",
+        explains: turns_the_sign_of_zero,
     },
     Fault { name: "fmma", proof: FMMA, explains: ignores_the_range },
     Fault { name: "fmms", proof: FMMA, explains: ignores_the_range },

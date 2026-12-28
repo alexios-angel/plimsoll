@@ -192,6 +192,7 @@ fn the_faults_of_mpfr_are_told_apart_from_ours() {
     let modulo_zero = question("fmod_ui", 53, &[5.0], [0; 2]);
     let tie = question("get_str", 53, &[1.5], [3, 3]);
     let binary = question("get_str", 53, &[0.3], [2, 3]);
+    let same = question("si_sub", 53, &[-7.0], [-7, 0]);
     let mut tiny = question("fmma", 53, &[0.5, 0.5, 0.0, 1.0], [0; 2]);
     tiny.range = ExponentRange::new(1, 9).unwrap();
     // The product is a little less than 1/4, and rounds up to it.
@@ -209,10 +210,11 @@ fn the_faults_of_mpfr_are_told_apart_from_ours() {
     let mut before =
         question("fmms", 1, &[power(-28), power(-22), -0.75 * power(-20), power(-22)], [0; 2]);
     before.range = ExponentRange::new(-40, 1000).unwrap();
-    let cases: [(Question, Change); 8] = [
+    let cases: [(Question, Change); 9] = [
         (modulo_zero, |answer| answer.flags = 0),
         (tie, |answer| answer.text = "111".into()),
         (binary, |answer| answer.flags = 0),
+        (same, |answer| answer.floats[0].0 = answer.floats[0].0.clone().negated()),
         (tiny, |answer| answer.flags = 0),
         (back, |answer| set_zero(answer, 1)),
         (huge, |answer| set_zero(answer, 53)),
