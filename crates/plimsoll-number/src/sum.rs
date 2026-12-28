@@ -255,8 +255,8 @@ impl Lanes {
         if digits.is_empty() {
             return c.zero(out, c.sign_of_zero(), Equal);
         }
-        // What is too large for a word is too large for every exponent range.
-        let exponent = self.lowest.saturating_add(64 * digits.len() as i64);
+        // What is too large for a word is too large for every exponent range. One less leaves room for a carry.
+        let exponent = self.lowest.saturating_add(64 * digits.len() as i64).min(i64::MAX - 1);
         c.round_part(out, Part { is_negative, exponent, digits })
     }
 }

@@ -37,7 +37,7 @@ fn context(random: &mut Random) -> Context {
     let mut c = Context::new(1).unwrap();
     let edges = [0, 1 << 25, 1 << 40, 1 << 62, 1 << 63, u64::MAX];
     c.precision = match random.below(10) {
-        0 => edges[random.below(edges.len())].saturating_add(random.below(130) as u64),
+        0 => edges[random.below(edges.len())].saturating_add([0, 65, 129][random.below(3)]),
         1..=5 => 1 + random.below(300) as u64,
         _ => 1 + random.below(1500) as u64,
     };

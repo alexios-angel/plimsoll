@@ -9,10 +9,50 @@ use std::slice::from_ref;
 
 const WIDEST: ExponentRange = ExponentRange::WIDEST;
 
+fn widest(precision: u64) -> Context {
+    let mut c = Context::new(precision).unwrap();
+    c.exponents = WIDEST;
+    c
+}
+
+/// The largest power of two that a number can be.
+fn top() -> Float {
+    Float::from_digits(false, &[1], WIDEST.max() - 1).unwrap()
+}
+
+/// Steps on the way to a result may leave the widest range, although the result itself doesn't.
+#[test]
+fn steps_beyond_the_widest_range() {
+    let c = &mut widest(53);
+    // Whole numbers with zeros above their highest bit.
+    assert_eq!(from_integer(false, &[1], WIDEST.max() - 1, c), Ok((top(), Ordering::Equal)));
+    let quarter = Float::from_digits(false, &[1], WIDEST.max() - 3).unwrap();
+    let three = Float::from_digits(false, &[3], WIDEST.max() - 3).unwrap();
+    assert_eq!(fmod(&top(), &three, c), Ok((quarter, Ordering::Equal)));
+    // The number times the denominator of a fraction, or a number that is rounded up to a power of two.
+    let third = Fraction::new(false, &[1], &[3]).unwrap();
+    assert_eq!(add_fraction(&top(), &third, c), Ok((top(), Ordering::Less)));
+    let ones = Float::from_digits(false, &[u64::MAX], WIDEST.max() - 64).unwrap();
+    let half = Float::from(0.5);
+    let found = fraction_and_exponent(&ones, c).unwrap();
+    assert_eq!(found, (half, WIDEST.max() + 1, Ordering::Greater));
+    assert_eq!(c.flags, Flags { inexact: true, ..Flags::default() });
+}
+
+/// The exponent of a sum of products can fill a whole word.
+#[test]
+fn a_sum_of_the_largest_products() {
+    let c = &mut widest(53);
+    let ones = Float::from_digits(false, &[u64::MAX], WIDEST.max() - 64).unwrap();
+    let small = Float::from_digits(false, &[1 << 63], WIDEST.max() - 127).unwrap();
+    let (a, b) = ([ones.clone(), ones.clone(), top()], [ones.clone(), ones, small]);
+    let (x, direction) = dot(&a, &b, c).unwrap();
+    assert!(x.is_infinite() && direction.is_gt() && c.flags.overflow);
+}
+
 /// Four numbers with each exponent: a power of two, a negative one, one with bits at both ends, and a long one.
 fn ends() -> Vec<Float> {
-    let mut c = Context::new(53).unwrap();
-    c.exponents = WIDEST;
+    let c = widest(53);
     let (min, max) = (WIDEST.min(), WIDEST.max());
     let exponents = [min, min + 1, min + 63, -1, 0, 1, max - 63, max - 1, max];
     let mut sizes = vec![Float::from(1), Float::from(-1.25), Float::from(1.0 + f64::EPSILON)];

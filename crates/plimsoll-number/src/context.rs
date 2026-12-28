@@ -93,6 +93,10 @@ impl ExponentRange {
     /// From MPFR's smallest exponent to its largest one.
     pub const WIDEST: ExponentRange = ExponentRange { min: -EXPONENT_LIMIT, max: EXPONENT_LIMIT };
 
+    /// For a step on the way to a result. It may lead out of the widest range, by as many bits as an operand has.
+    pub(crate) const STEPS: ExponentRange =
+        ExponentRange { min: -EXPONENT_LIMIT - (1 << 61), max: EXPONENT_LIMIT + (1 << 61) };
+
     /// Both ends may be up to 2^62 - 1 in size.
     ///
     /// ```
@@ -203,7 +207,7 @@ impl Context {
     /// A context for a step on the way to a result: with the same limits, but with all exponents and flags of its own.
     pub(crate) fn inner(&self, precision: u64) -> Result<Context> {
         let mut inner = Context::new(precision)?;
-        inner.exponents = ExponentRange::WIDEST;
+        inner.exponents = ExponentRange::STEPS;
         inner.limits = self.limits.clone();
         Ok(inner)
     }

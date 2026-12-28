@@ -153,7 +153,8 @@ pub fn fraction_and_exponent(x: &Float, c: &mut Context) -> Result<(Float, i64, 
     }
     let mut out = Float::default();
     let flags = c.flags;
-    let range = std::mem::replace(&mut c.exponents, ExponentRange::WIDEST);
+    // Rounding up to a power of two can lead one beyond the widest range.
+    let range = std::mem::replace(&mut c.exponents, ExponentRange::STEPS);
     let direction = c.round_part(&mut out, x.part());
     c.exponents = range;
     c.flags = flags;
@@ -203,10 +204,11 @@ pub fn from_integer_to(
     c: &mut Context,
 ) -> Result<Ordering> {
     let digits = plimsoll_digits::trim(digits);
-    if digits.is_empty() {
-        return c.zero(out, false, Equal);
-    }
-    let exponent = clamp(exponent.saturating_add_unsigned(64 * digits.len() as u64));
+    let Some(top) = digits.last() else { return c.zero(out, false, Equal) };
+    // The exponent belongs to the highest bit that is 1.
+    let zeros = i64::from(top.leading_zeros());
+    let exponent = exponent.saturating_add_unsigned(64 * digits.len() as u64);
+    let exponent = clamp(exponent.saturating_sub(zeros)) + zeros;
     c.round_part(out, Part { is_negative, exponent, digits })
 }
 
