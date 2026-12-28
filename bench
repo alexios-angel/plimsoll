@@ -26,7 +26,11 @@ sys.path.insert(0, str(ROOT / "benchmarks"))
 import questions  # noqa: E402
 
 TARGET = ROOT / "target"
-MARCH = {"best": "x86-64-v3", "small": "x86-64"}
+# The fast build also needs adx, which processors have since Broadwell (2014) and Zen (2017).
+CODE = {
+    "best": "-C target-cpu=x86-64-v3 -C target-feature=+adx",
+    "small": "-C target-cpu=x86-64",
+}
 MEMORY = {"best": "3g", "small": "512m"}
 # The C library picks the fastest way to copy memory by itself. A small machine has no AVX.
 PLAIN_LIBC = "glibc.cpu.hwcaps=-AVX,-AVX2,-AVX512F,-AVX_Fast_Unaligned_Load,-BMI2,-ERMS,-FSRM"
@@ -41,7 +45,7 @@ def run(command: list[str], **more: str) -> None:
 
 def build(setting: str, chosen: list[questions.Benchmark]) -> None:
     """Build Plimsoll's program and its Python package for this setting."""
-    flags = {"RUSTFLAGS": f"-C target-cpu={MARCH[setting]}"}
+    flags = {"RUSTFLAGS": CODE[setting]}
     folder = TARGET / f"bench-{setting}"
     is_call = {b.name.startswith("call_") for b in chosen}
     if False in is_call:
@@ -167,7 +171,7 @@ def summary(chosen: list[questions.Benchmark], ratios: list[float | None]) -> No
 
 def report(setting: str, chosen: list[questions.Benchmark], rounds: int, seconds: float) -> bool:
     """Print the table for one setting. Says whether every answer was right."""
-    print(f"\n## {setting}: {MARCH[setting]}, one thread, {MEMORY[setting]}\n")
+    print(f"\n## {setting}: {CODE[setting]}, one thread, {MEMORY[setting]}\n")
     print("| Benchmark | Judge | Plimsoll | Times as long | Judge MB | Plimsoll MB |")
     print("|---|---|---|---|---|---|")
     ratios: list[float | None] = []

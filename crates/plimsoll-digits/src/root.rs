@@ -7,7 +7,8 @@
 //! LGPL-3.0-or-later. Contributed to the GNU project by Paul Zimmermann (most code), Torbjorn Granlund
 //! and Marco Bodrato.
 
-use crate::basic::{add_multiple, add_one, add_to, subtract_from, subtract_one, trim};
+use crate::add_multiple;
+use crate::basic::{add_one, add_to, subtract_from, subtract_one, trim};
 use crate::divide::divide;
 use crate::multiply::square;
 use plimsoll_base::{Limits, Result};

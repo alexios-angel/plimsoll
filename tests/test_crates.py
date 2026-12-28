@@ -22,7 +22,16 @@ USES = {
 }
 
 # Files that may contain unsafe code, and why there is no other way.
-UNSAFE: dict[str, str] = {}
+UNSAFE: dict[str, str] = {
+    "crates/plimsoll-digits/src/rows_x86.rs": (
+        "asm! for two chains of carries, which Rust has no words for. With safe loops, products of"
+        " 4,096 bits take twice as long as in MPFR"
+    ),
+    "crates/plimsoll-digits/src/square_x86.rs": (
+        "asm! for squares, for the same reason. With only rows_x86.rs in machine code, squares of"
+        " 1,024 to 65,536 bits take 1.6 times as long as in MPFR"
+    ),
+}
 
 # Crates that run a program while they are built, and what it does. It has to be read before
 # a crate is added here.

@@ -1,16 +1,24 @@
-//! Products: digit by digit for short numbers, Karatsuba's method for longer ones, and the transform
-//! above that.
+//! Products: digit by digit for short numbers, Karatsuba's and Toom and Cook's methods for longer ones, and the
+//! transform above that.
 //!
 //! From Sorrel, crates/sorrel-int/src/digits/multiply.rs (Alexios Angel, 2026, LGPL-3.0-or-later).
 
-use crate::basic::{add, add_multiple, add_to, difference, multiply_digit, subtract_from};
+use crate::add_rows;
+use crate::basic::{
+    add, add_to, difference, multiply_digit, shift_left_in, shift_right, subtract_from,
+};
 use crate::convolution::multiply_digits;
 use plimsoll_base::{Limits, Result};
 
 /// From this many digits on, three products of half the length are faster than one digit by digit.
-const KARATSUBA: usize = 28;
+const KARATSUBA: usize = 44;
+const SQUARE_KARATSUBA: usize = 64;
+/// From this many digits on, five products of a third of the length are faster still.
+const TOOM: usize = 160;
+const SQUARE_TOOM: usize = 280;
 /// From this many digits on, the transform is faster.
-const TRANSFORM: usize = 400;
+pub(crate) const TRANSFORM: usize = 1800;
+pub(crate) const SQUARE_TRANSFORM: usize = 1800;
 
 /// `a * b` into `out`, which has room for the digits of both.
 pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Result<()> {
@@ -25,7 +33,7 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
         return multiply_digits(out, a, b, limits);
     }
     if a.len() == b.len() {
-        karatsuba(out, a, b, &mut vec![0; scratch(a.len())]);
+        balanced(out, a, Some(b), &mut vec![0; scratch(a.len())]);
         return Ok(());
     }
     out.fill(0);
@@ -41,90 +49,226 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
 
 /// `a * a` into `out`, which has room for twice the digits.
 pub fn square(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
-    if a.len() < 2 * KARATSUBA {
+    if a.len() < SQUARE_KARATSUBA {
         square_by_digits(out, a);
-        Ok(())
+    } else if a.len() < SQUARE_TRANSFORM {
+        balanced(out, a, None, &mut vec![0; scratch(a.len())]);
     } else {
-        multiply(out, a, a, limits)
+        multiply_digits(out, a, a, limits)?;
     }
+    Ok(())
 }
 
-/// Digit by digit, two rows in one pass, which loads and stores half as often. `b` is not longer than
-/// `a`.
+/// Digit by digit. `b` is not longer than `a`.
 fn by_digits(out: &mut [u64], a: &[u64], b: &[u64]) {
     if let &[digit] = b {
         out[a.len()] = multiply_digit(out, a, digit, 0);
         return;
     }
     out[..a.len()].fill(0);
-    let (pairs, last) = b.as_chunks::<2>();
-    for (i, &digits) in pairs.iter().enumerate() {
-        add_two_rows(&mut out[2 * i..], a, digits);
-    }
-    if let &[digit] = last {
-        let (row, rest) = out[b.len() - 1..].split_at_mut(a.len());
-        rest[0] = add_multiple(row, a, digit);
-    }
-}
-
-/// `out += a * (low + high * 2^64)`, where the two digits above `a` are new.
-#[inline(always)]
-fn add_two_rows(out: &mut [u64], a: &[u64], [low, high]: [u64; 2]) {
-    let (row, rest) = out.split_at_mut(a.len());
-    let (mut one, mut two, mut before) = (0u64, 0u64, 0u64);
-    for (out, &a) in row.iter_mut().zip(a) {
-        let sum;
-        (sum, one) = a.carrying_mul_add(low, *out, one);
-        (*out, two) = before.carrying_mul_add(high, sum, two);
-        before = a;
-    }
-    (rest[0], rest[1]) = before.carrying_mul_add(high, one, two);
+    add_rows(out, a, b);
 }
 
 /// The products of different digits come up twice, so they are computed once and doubled.
+///
+/// Row i would have the products of digit i with all that follow, so each row would have another length, and the
+/// processor would guess the end of each loop wrong. Eight rows at a time have the same length up to a triangle,
+/// whose size is known at compile time.
 fn square_by_digits(out: &mut [u64], a: &[u64]) {
-    let Some((&first, rest)) = a.split_first() else { return };
-    out[0] = 0;
-    out[a.len()] = multiply_digit(&mut out[1..], rest, first, 0);
-    for i in 1..a.len() {
-        let (row, top) = out[2 * i + 1..].split_at_mut(a.len() - 1 - i);
-        top[0] = add_multiple(row, &a[i + 1..], a[i]);
+    let n = a.len();
+    #[cfg(all(target_arch = "x86_64", target_feature = "adx", target_feature = "bmi2"))]
+    if n >= 4 {
+        return crate::square_x86::square_rows(out, a);
+    }
+    out.fill(0);
+    for (start, block) in (0..n).step_by(8).zip(a.chunks(8)) {
+        // Rows only get higher, so the digit above each one is still 0.
+        let rest = &a[start + block.len()..];
+        if !rest.is_empty() {
+            add_rows(&mut out[2 * start + 8..], rest, block);
+        }
+        let mut triangle = [0; 16];
+        fill_triangle(&mut triangle, block);
+        add_to(&mut out[2 * start..], &triangle[..2 * block.len()]);
     }
     double_and_add_squares(out, a);
 }
 
-fn double_and_add_squares(out: &mut [u64], a: &[u64]) {
-    let (mut below, mut carry) = (0, false);
-    for (pair, &a) in out.as_chunks_mut::<2>().0.iter_mut().zip(a) {
-        let (low, high) = a.carrying_mul(a, 0);
-        let doubled = [pair[0] << 1 | below, pair[1] << 1 | pair[0] >> 63];
-        below = pair[1] >> 63;
-        (pair[0], carry) = doubled[0].carrying_add(low, carry);
-        (pair[1], carry) = doubled[1].carrying_add(high, carry);
+/// The products of all pairs of different digits, for up to eight digits.
+fn fill_triangle(out: &mut [u64; 16], a: &[u64]) {
+    fn fill<const N: usize>(out: &mut [u64; 16], a: &[u64]) {
+        let Some(a) = a.first_chunk::<N>() else { return };
+        for i in 0..N {
+            let mut carry = 0;
+            for j in i + 1..N {
+                (out[i + j], carry) = a[i].carrying_mul_add(a[j], out[i + j], carry);
+            }
+            out[i + N] = carry;
+        }
+    }
+    match a.len() {
+        2 => fill::<2>(out, a),
+        3 => fill::<3>(out, a),
+        4 => fill::<4>(out, a),
+        5 => fill::<5>(out, a),
+        6 => fill::<6>(out, a),
+        7 => fill::<7>(out, a),
+        8 => fill::<8>(out, a),
+        _ => {}
     }
 }
 
-/// How many digits `karatsuba` needs to work.
+fn double_and_add_squares(out: &mut [u64], a: &[u64]) {
+    shift_left_in(out, 0, 1);
+    let mut carry = false;
+    let mut add_square = |low: &mut u64, high: &mut u64, a: u64| {
+        let square = a.carrying_mul(a, 0);
+        (*low, carry) = low.carrying_add(square.0, carry);
+        (*high, carry) = high.carrying_add(square.1, carry);
+    };
+    // In blocks of known length, the carry can stay in the processor's flag.
+    let ((blocks, last), (digits, rest)) = (out.as_chunks_mut::<8>(), a.as_chunks::<4>());
+    for ([a, b, c, d, e, f, g, h], &[i, j, k, l]) in blocks.iter_mut().zip(digits) {
+        add_square(a, b, i);
+        add_square(c, d, j);
+        add_square(e, f, k);
+        add_square(g, h, l);
+    }
+    for ([low, high], &a) in last.as_chunks_mut::<2>().0.iter_mut().zip(rest) {
+        add_square(low, high, a);
+    }
+}
+
+/// How many digits `balanced` needs to work.
 fn scratch(digits: usize) -> usize {
-    // Each level takes four halves and at most five digits, and there are fewer than 64 levels.
-    4 * digits + 320
+    // Karatsuba's method takes 2 * digits + 3 on each level. Toom and Cook's takes twelve lists of a third and one
+    // more digit, which is at most 4 * digits + 20, and then a third is left. There are fewer than 32 levels.
+    6 * digits + 640
+}
+
+/// The product of two numbers of the same length, or the square of the first one.
+fn balanced(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64]) {
+    match (a.len(), b) {
+        (0..KARATSUBA, Some(b)) => by_digits(out, a, b),
+        (0..SQUARE_KARATSUBA, None) => square_by_digits(out, a),
+        (0..TOOM, Some(_)) | (0..SQUARE_TOOM, None) => karatsuba(out, a, b, scratch),
+        _ => toom(out, a, b, scratch),
+    }
 }
 
 /// Karatsuba and Ofman, 1962: with a = a0 + a1 * x and b = b0 + b1 * x, the middle of the product is
 /// a0 * b0 + a1 * b1 - (a0 - a1) * (b0 - b1).
-fn karatsuba(out: &mut [u64], a: &[u64], b: &[u64], scratch: &mut [u64]) {
-    if a.len() < KARATSUBA {
-        return by_digits(out, a, b);
-    }
+fn karatsuba(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64]) {
     let half = a.len().div_ceil(2);
-    let ((a0, a1), (b0, b1)) = (a.split_at(half), b.split_at(half));
+    let (a0, a1) = a.split_at(half);
     let (middle, scratch) = scratch.split_at_mut(2 * half);
     let (left, right) = out[..2 * half].split_at_mut(half);
-    let is_negative = difference(left, a0, a1) != difference(right, b0, b1);
-    karatsuba(middle, left, right, scratch);
-    karatsuba(&mut out[..2 * half], a0, b0, scratch);
-    karatsuba(&mut out[2 * half..], a1, b1, scratch);
+    let is_negative =
+        difference(left, a0, a1) ^ b.is_some_and(|b| difference(right, &b[..half], &b[half..]));
+    // A square is never negative.
+    let is_negative = is_negative && b.is_some();
+    balanced(middle, left, b.map(|_| &*right), scratch);
+    balanced(&mut out[..2 * half], a0, b.map(|b| &b[..half]), scratch);
+    balanced(&mut out[2 * half..], a1, b.map(|b| &b[half..]), scratch);
     add_middle(out, middle, is_negative, &mut scratch[..=2 * half]);
+}
+
+/// Toom, 1963, and Cook, 1966: cut both numbers into three parts, take them for polynomials, and find their product
+/// from its values at 0, 1, -1, 2 and infinity. That takes five products of a third of the length.
+///
+/// The steps are those of Bodrato, "Towards Optimal Toom-Cook Multiplication for Univariate and Multivariate
+/// Polynomials in Characteristic 2 and 0", WAIFI 2007.
+fn toom(out: &mut [u64], a: &[u64], b: Option<&[u64]>, scratch: &mut [u64]) {
+    let third = a.len().div_ceil(3);
+    let count = third + 1;
+    let (a_values, scratch) = scratch.split_at_mut(3 * count);
+    let (b_values, scratch) = scratch.split_at_mut(3 * count);
+    let (products, scratch) = scratch.split_at_mut(6 * count);
+    let is_negative = values(a_values, a, third) ^ b.is_some_and(|b| values(b_values, b, third));
+    // A square is never negative.
+    let is_negative = is_negative && b.is_some();
+    let values = a_values.chunks_exact(count).zip(b_values.chunks_exact(count));
+    for (product, (x, y)) in products.chunks_exact_mut(2 * count).zip(values) {
+        balanced(product, x, b.map(|_| y), scratch);
+    }
+    let (low, rest) = out.split_at_mut(2 * third);
+    let (middle, high) = rest.split_at_mut(2 * third);
+    balanced(low, &a[..third], b.map(|b| &b[..third]), scratch);
+    balanced(high, &a[2 * third..], b.map(|b| &b[2 * third..]), scratch);
+    middle.fill(0);
+    interpolate(products, is_negative, low, high);
+    for (i, part) in products.chunks_exact(2 * count).enumerate() {
+        // The product fits, so what is cut off here is zero.
+        let place = (i + 1) * third;
+        let used = part.len().min(out.len() - place);
+        add_to(&mut out[place..], &part[..used]);
+    }
+}
+
+/// The values of a0 + a1 * x + a2 * x^2 for x = 1, -1 and 2, each with one digit more than a0. Says whether the
+/// second one is negative.
+fn values(out: &mut [u64], a: &[u64], third: usize) -> bool {
+    let (one, rest) = out.split_at_mut(third + 1);
+    let (minus, two) = rest.split_at_mut(third + 1);
+    let (a0, rest) = a.split_at(third);
+    let (a1, a2) = rest.split_at(third);
+    // `two` holds a0 + a2 for a while.
+    two[third] = u64::from(add(&mut two[..third], a0, a2));
+    let is_negative = difference(minus, two, a1);
+    add(one, two, a1);
+    // a0 + 2 * a1 + 4 * a2 = 2 * (a0 + a1 + a2 + a2) - a0. It is below 7 * B^third, so there is room.
+    add(two, one, a2);
+    shift_left_in(two, 0, 1);
+    subtract_from(two, a0);
+    is_negative
+}
+
+/// Turns the values of c0 + c1 * x + ... + c4 * x^4 at 1, -1 and 2 into c1, c2 and c3. No step goes below zero.
+fn interpolate(products: &mut [u64], is_negative: bool, c0: &[u64], c4: &[u64]) {
+    let count = products.len() / 3;
+    let (one, rest) = products.split_at_mut(count);
+    let (minus, two) = rest.split_at_mut(count);
+    let combine = |x: &mut [u64], minus: &[u64]| {
+        if is_negative { add_to(x, minus) } else { subtract_from(x, minus) }
+    };
+    combine(two, minus);
+    divide_by_3(two); // c1 + c2 + 3 * c3 + 5 * c4
+    if is_negative {
+        add_to(minus, one);
+    } else {
+        reverse_subtract(minus, one);
+    }
+    shift_right(minus, 1); // c1 + c3
+    subtract_from(one, c0); // c1 + c2 + c3 + c4
+    subtract_from(two, one);
+    shift_right(two, 1); // c3 + 2 * c4
+    subtract_from(one, minus);
+    subtract_from(one, c4); // c2
+    subtract_from(two, c4);
+    subtract_from(two, c4); // c3
+    subtract_from(minus, two); // c1
+    // They came out as c2, c1, c3.
+    one.swap_with_slice(minus);
+}
+
+/// `x = from - x`, which is not negative.
+fn reverse_subtract(x: &mut [u64], from: &[u64]) {
+    let mut borrow = false;
+    for (x, &from) in x.iter_mut().zip(from) {
+        (*x, borrow) = from.borrowing_sub(*x, borrow);
+    }
+}
+
+/// Divides a multiple of 3 by 3, from the lowest digit on: q = x / 3 modulo 2^64, and the upper digit of 3 * q is
+/// what the next digit lacks.
+fn divide_by_3(x: &mut [u64]) {
+    const INVERSE: u64 = 0xaaaa_aaaa_aaaa_aaab;
+    let mut borrow = 0;
+    for x in x {
+        let (rest, is_below) = x.overflowing_sub(borrow);
+        *x = rest.wrapping_mul(INVERSE);
+        borrow = x.carrying_mul(3, 0).1 + u64::from(is_below);
+    }
 }
 
 /// Adds the sum of the two outer products, minus the one in the middle, half a length up.
@@ -145,6 +289,7 @@ fn add_middle(out: &mut [u64], middle: &[u64], is_negative: bool, sum: &mut [u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::add_multiple;
     use plimsoll_base::Random;
 
     fn slow(a: &[u64], b: &[u64]) -> Vec<u64> {

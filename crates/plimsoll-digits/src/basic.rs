@@ -34,11 +34,8 @@ pub fn bits(x: &[u64]) -> usize {
 /// `a + b`, for a `b` that is not longer than `a`. `out` is as long as `a`, and the carry comes back.
 #[inline]
 pub fn add(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
-    let mut carry = false;
     let (low, high) = out.split_at_mut(b.len());
-    for ((out, &a), &b) in low.iter_mut().zip(a).zip(b) {
-        (*out, carry) = a.carrying_add(b, carry);
-    }
+    let mut carry = add_all(low, &a[..b.len()], b, false);
     for (out, &a) in high.iter_mut().zip(&a[b.len()..]) {
         (*out, carry) = a.overflowing_add(u64::from(carry));
     }
@@ -48,11 +45,8 @@ pub fn add(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
 /// `a - b`, for a `b` that is not longer than `a`. `out` is as long as `a`, and the borrow comes back.
 #[inline]
 pub fn subtract(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
-    let mut borrow = false;
     let (low, high) = out.split_at_mut(b.len());
-    for ((out, &a), &b) in low.iter_mut().zip(a).zip(b) {
-        (*out, borrow) = a.borrowing_sub(b, borrow);
-    }
+    let mut borrow = subtract_all(low, &a[..b.len()], b, false);
     for (out, &a) in high.iter_mut().zip(&a[b.len()..]) {
         (*out, borrow) = a.overflowing_sub(u64::from(borrow));
     }
@@ -142,6 +136,7 @@ pub fn multiply_digit(out: &mut [u64], a: &[u64], digit: u64, mut carry: u64) ->
 }
 
 /// `sum += a * digit` over the length of `a`. The top digit comes back.
+#[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
 #[inline]
 pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
     let mut carry = 0;
@@ -152,6 +147,7 @@ pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
 }
 
 /// `rest -= a * digit` over the length of `a`. What has to be borrowed above comes back.
+#[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
 #[inline]
 pub fn subtract_multiple(rest: &mut [u64], a: &[u64], digit: u64) -> u64 {
     let mut carry = 0;
@@ -163,6 +159,35 @@ pub fn subtract_multiple(rest: &mut [u64], a: &[u64], digit: u64) -> u64 {
         carry = high + u64::from(borrow);
     }
     carry
+}
+
+/// `out += a * (low + high * 2^64)`, where the two digits above `a` are new. `before` is the digit of a longer
+/// number below `a`, which counts for the second row only.
+#[inline(always)]
+pub(crate) fn add_two_rows(out: &mut [u64], a: &[u64], [low, high]: [u64; 2], mut before: u64) {
+    let (row, rest) = out.split_at_mut(a.len());
+    let (mut one, mut two) = (0u64, 0u64);
+    for (out, &a) in row.iter_mut().zip(a) {
+        let sum;
+        (sum, one) = a.carrying_mul_add(low, *out, one);
+        (*out, two) = before.carrying_mul_add(high, sum, two);
+        before = a;
+    }
+    (rest[0], rest[1]) = before.carrying_mul_add(high, one, two);
+}
+
+/// `out += a * b`, usually two rows in one pass, which loads and stores half as often. The digits of `out` from
+/// `a.len()` on are overwritten, so they have to be 0 or not yet used.
+#[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
+pub(crate) fn add_rows(out: &mut [u64], a: &[u64], b: &[u64]) {
+    let (pairs, last) = b.as_chunks::<2>();
+    for (i, &digits) in pairs.iter().enumerate() {
+        add_two_rows(&mut out[2 * i..], a, digits, 0);
+    }
+    if let &[digit] = last {
+        let (row, rest) = out[b.len() - 1..].split_at_mut(a.len());
+        rest[0] = add_multiple(row, a, digit);
+    }
 }
 
 /// Moves a number up by less than 64 bits. The bits that don't fit come back.

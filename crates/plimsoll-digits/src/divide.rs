@@ -7,12 +7,10 @@
 //! From Sorrel, crates/sorrel-int/src/digits/divide.rs (Alexios Angel, 2026, LGPL-3.0-or-later).
 //! Exact quotients were left out.
 
-use crate::Modulus;
-use crate::basic::{
-    add_to, compare, shift_left, shift_right, subtract_from, subtract_multiple, subtract_one,
-};
+use crate::basic::{add_to, compare, shift_left, shift_right, subtract_from, subtract_one};
 use crate::fixed::divide_pair;
 use crate::multiply::multiply;
+use crate::{Modulus, subtract_multiple};
 use plimsoll_base::{Limits, Result};
 use std::cmp::Ordering;
 

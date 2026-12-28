@@ -16,14 +16,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MARCH = {"best": "x86-64-v3", "small": "x86-64"}
+# The fast build also needs adx, which processors have since Broadwell (2014) and Zen (2017).
+CODE = {
+    "best": "-C target-cpu=x86-64-v3 -C target-feature=+adx",
+    "small": "-C target-cpu=x86-64",
+}
 
 
 def build(setting: str) -> Path:
     """Build the program that asks."""
     folder = ROOT / "target" / f"compare-{setting}"
     command = ["cargo", "build", "--locked", "--release", "-q", "-p", "plimsoll-bench"]
-    flags = {"RUSTFLAGS": f"-C target-cpu={MARCH[setting]} -C debug-assertions -C overflow-checks"}
+    flags = {"RUSTFLAGS": f"{CODE[setting]} -C debug-assertions -C overflow-checks"}
     # The checks stay on here, so that a sum that doesn't fit stops the program.
     subprocess.run([*command, "--bin", "compare", "--target-dir", str(folder)], cwd=ROOT,
                    check=True, env=os.environ | flags)  # fmt: skip
@@ -39,7 +43,7 @@ def main() -> None:
     options = parser.parse_args()
     names = ",".join(options.names) or "all"
     processes = []
-    for place, setting in enumerate(MARCH):
+    for place, setting in enumerate(CODE):
         program = build(setting)
         judge = ["podman", "run", "--rm", "-i", "--network=none", "--memory=1g",
                  "plimsoll-judges", f"/judges/{setting}/bin/answer"]  # fmt: skip
@@ -49,7 +53,7 @@ def main() -> None:
     is_right = True
     for setting, process in processes:
         output = process.communicate()[0]
-        print(f"\nThe {setting} build, for {MARCH[setting]}:\n{output}")
+        print(f"\nThe {setting} build, with {CODE[setting]}:\n{output}")
         is_right &= process.returncode == 0
     sys.exit(not is_right)
 

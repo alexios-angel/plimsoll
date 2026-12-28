@@ -13,6 +13,11 @@ These are the files, and where their code comes from:
                                       (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/root.rs  GMP, mpn/generic/sqrtrem.c (LGPL-3.0-or-later)
   crates/plimsoll-digits/src/fixed.rs MPFR, src/invsqrt_limb.h and src/div.c (LGPL-3.0-or-later)
+  crates/plimsoll-digits/src/rows_x86.rs
+                                      GMP, mpn/x86_64/alderlake/addmul_1.asm and submul_1.asm
+                                      (LGPL-3.0-or-later)
+  crates/plimsoll-digits/src/square_x86.rs
+                                      GMP, mpn/x86_64/coreibwl/sqr_basecase.asm (LGPL-3.0-or-later)
   bench                               Sorrel, bench (LGPL-3.0-or-later)
   benchmarks/{inside,calls}.py        Sorrel, benchmarks (LGPL-3.0-or-later)
   tests/test_crates.py                Zorn, tests/test_crates.py
