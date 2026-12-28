@@ -369,7 +369,7 @@ pub fn from_fraction_to(
 ) -> Result<Ordering> {
     let (above, below) = (plimsoll_digits::trim(above), plimsoll_digits::trim(below));
     match (above.is_empty(), below.is_empty()) {
-        (false, false) => crate::divide::divide_whole(out, above, below, is_negative, c),
+        (false, false) => crate::divide::divide_whole(out, above, below, 0, is_negative, c),
         (true, false) => Ok(c.zero(out, false, Equal)),
         // MPFR takes a fraction with zero below the line for an infinity, and raises no flag for it.
         (false, true) => Ok(c.infinite(out, is_negative)),

@@ -198,3 +198,31 @@ file = "crates/plimsoll-digits/src/radix.rs"
 old = "(eight & PAIRS) * two + (eight >> 16 & PAIRS)"
 new = "(eight >> 16 & PAIRS) * two + (eight & PAIRS)"
 test = "plimsoll-digits --lib"
+
+[[break]]
+why = "a text is rounded without a look at how far the fraction may be off"
+file = "crates/plimsoll-number/src/text.rs"
+old = "        None if rest + error <= HALF => false,"
+new = "        None if rest <= HALF => false,"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a text takes a rest of zero for a number that was rounded"
+file = "crates/plimsoll-number/src/text.rs"
+old = "found.filter(|found| found.rest > 0)"
+new = "found"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "an approximation below a number forgets its own error"
+file = "crates/plimsoll-number/src/approximation.rs"
+old = "plimsoll_digits::subtract_from(digits, &[self.error])"
+new = "plimsoll_digits::subtract_from(digits, &[0])"
+test = "plimsoll-number --lib --tests"
+
+[[break]]
+why = "a block of letters is taken for places without a look"
+file = "crates/plimsoll-number/src/text.rs"
+old = "        if largest >= base {"
+new = "        if largest >= 10 {"
+test = "plimsoll-number --lib --tests"

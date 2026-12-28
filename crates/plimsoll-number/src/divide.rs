@@ -52,31 +52,34 @@ pub(crate) fn divide_any(
     divide_parts(out, a.part(), b.part(), c)
 }
 
-/// The quotient of two whole numbers that are not zero, whatever their length.
+/// The quotient of two whole numbers that are not zero, times 2^exponent, whatever their length.
 #[inline(never)]
 pub(crate) fn divide_whole_any(
     out: &mut Float,
     a: &[u64],
     b: &[u64],
+    exponent: i64,
     is_negative: bool,
     c: &mut Context,
 ) -> Result<Ordering> {
-    let (a, b) = (Float::from_digits(is_negative, a, 0)?, Float::from_digits(false, b, 0)?);
+    let a = Float::from_digits(is_negative, a, exponent)?;
+    let b = Float::from_digits(false, b, 0)?;
     divide_parts(out, a.part(), b.part(), c)
 }
 
-/// `a / b` for two whole numbers that are not zero.
+/// `a / b * 2^exponent` for two whole numbers that are not zero.
 pub(crate) fn divide_whole(
     out: &mut Float,
     a: &[u64],
     b: &[u64],
+    exponent: i64,
     is_negative: bool,
     c: &mut Context,
 ) -> Result<Ordering> {
     with_count!(
         c,
-        short_divide::divide_whole(out, a, b, is_negative, c),
-        divide_whole_any(out, a, b, is_negative, c)
+        short_divide::divide_whole(out, a, b, exponent, is_negative, c),
+        divide_whole_any(out, a, b, exponent, is_negative, c)
     )
 }
 

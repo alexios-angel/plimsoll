@@ -59,6 +59,14 @@ pub(crate) fn reserve(list: &mut Vec<u64>, count: usize) -> Result<()> {
     list.try_reserve_exact(count).map_err(|_| Error::Stopped(Stop::Memory))
 }
 
+impl Default for Digits {
+    /// None at all.
+    #[inline]
+    fn default() -> Digits {
+        Digits::Here(0, [0; INLINE])
+    }
+}
+
 impl Digits {
     #[inline(always)]
     pub(crate) fn get(&self) -> &[u64] {
@@ -78,10 +86,10 @@ impl Digits {
 
     /// Room for so many digits, which keep any value that they had.
     #[inline(always)]
-    fn prepare(&mut self, count: usize) -> Result<&mut [u64]> {
+    pub(crate) fn prepare(&mut self, count: usize) -> Result<&mut [u64]> {
         if count <= INLINE {
             if !matches!(self, Digits::Here(..)) {
-                *self = Digits::Here(0, [0; INLINE]);
+                *self = Digits::default();
             }
         } else {
             self.prepare_list(count)?;
@@ -129,7 +137,7 @@ impl Default for Float {
 impl Float {
     #[inline]
     pub(crate) fn special(kind: Kind, is_negative: bool, precision: u64) -> Float {
-        Float { digits: Digits::Here(0, [0; INLINE]), exponent: 0, precision, kind, is_negative }
+        Float { digits: Digits::default(), exponent: 0, precision, kind, is_negative }
     }
 
     /// Not a number.

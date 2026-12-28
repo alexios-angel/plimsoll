@@ -27,19 +27,21 @@ pub(crate) fn divide<const N: usize>(
     divide_digits(out, x, y, clamp(a.exponent - b.exponent), is_negative, c)
 }
 
-/// The quotient of two whole numbers that are not zero. They may have fewer digits than the result.
+/// The quotient of two whole numbers that are not zero, times 2^exponent. They may have fewer digits than the result.
 #[inline(never)]
 pub(crate) fn divide_whole<const N: usize>(
     out: &mut Float,
     a: &[u64],
     b: &[u64],
+    exponent: i64,
     is_negative: bool,
     c: &mut Context,
 ) -> Result<Ordering> {
     let (Some((x, x_exponent)), Some((y, y_exponent))) = (aligned::<N>(a), aligned::<N>(b)) else {
-        return crate::divide::divide_whole_any(out, a, b, is_negative, c);
+        return crate::divide::divide_whole_any(out, a, b, exponent, is_negative, c);
     };
-    divide_digits(out, &x, &y, x_exponent - y_exponent, is_negative, c)
+    let exponent = clamp(exponent.saturating_add(x_exponent - y_exponent));
+    divide_digits(out, &x, &y, exponent, is_negative, c)
 }
 
 /// A whole number of up to N digits as a fraction from 1/2 to 1, and its exponent. The highest digit is not 0.

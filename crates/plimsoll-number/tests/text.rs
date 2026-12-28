@@ -36,8 +36,14 @@ fn shortest_and_rounded_text() {
             assert_eq!(written(&text), rusts);
         }
         for digits in [1, 5, 17, 40] {
-            let (text, _) = to_text(&Float::from(x), 10, Some(digits), &mut c.clone()).unwrap();
+            let mut c = c.clone();
+            let (text, direction) = to_text(&Float::from(x), 10, Some(digits), &mut c).unwrap();
             assert_eq!(written(&text), format!("{x:.*e}", digits - 1));
+            // `all` is exact, so it tells the direction.
+            let size = |text: &Text| (text.exponent, text.digits.trim_end_matches('0').to_owned());
+            let grown = size(&text).cmp(&size(&all));
+            assert_eq!(direction, if x < 0.0 { grown.reverse() } else { grown }, "{x:e}");
+            assert_eq!(c.flags.inexact, grown.is_ne(), "{x:e}");
         }
         count += 1;
     }
@@ -83,6 +89,39 @@ fn every_base_and_direction_comes_back() {
             let (high, up) = to_text(&x, base, Some(3), &mut c).unwrap();
             assert!(down.is_le() && up.is_ge() && down.is_eq() == up.is_eq());
             assert_eq!(down.is_eq(), low == high);
+        }
+    }
+}
+
+/// Halfway between two texts, the one that is an even number wins. For an odd base that is not the one with an even
+/// last digit. The last three are the examples in MPFR's manual. It breaks its own rule for the first two.
+#[test]
+fn ties_go_to_the_even_number_in_odd_bases() {
+    let mut c = Context::new(53).unwrap();
+    for (x, base, count, digits) in [
+        (1.5, 3, 3, "112"),
+        (1.5, 27, 2, "1d"),
+        (11.5, 7, 2, "15"),
+        (13.5, 7, 2, "20"),
+        (20.5, 7, 2, "26"),
+    ] {
+        let text = to_text(&Float::from(x), base, Some(count), &mut c).unwrap().0;
+        assert_eq!(text.digits, digits, "{x} to the base {base}");
+    }
+}
+
+/// Digits are read in blocks, which must not run over the first letter that is none.
+#[test]
+fn numbers_end_at_the_first_letter_that_is_no_digit() {
+    let letters = b"0123456789abcdefghijklmnopqrstuvwxyz:";
+    let mut c = Context::new(200).unwrap();
+    for base in 2..=36 {
+        for end in [1, 15, 16, 17, 31, 32, 40] {
+            let mut text = vec![letters[usize::from(base) - 1]; 50];
+            text[end] = letters[usize::from(base)];
+            let text = String::from_utf8(text).unwrap();
+            let (x, _, used) = from_text_start(&text, base, &mut c).unwrap();
+            assert_eq!((used, x), (end, from_text(&text[..end], base, &mut c).unwrap().0));
         }
     }
 }

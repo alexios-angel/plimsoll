@@ -6,12 +6,14 @@
 use crate::approximation::Approximation;
 use crate::context::{Context, ExponentRange, Round};
 use crate::convert::to_integer;
-use crate::divide::divide_parts;
+use crate::divide::{divide_parts, divide_whole};
 use crate::float::{Float, Kind, Part, digits_for};
 use crate::multiply::multiply_parts;
 use crate::round::{Raw, direction};
 use plimsoll_base::{Error, Result};
-use plimsoll_digits::{from_radix, to_radix};
+use plimsoll_digits::{
+    Places, add_one_place, fraction_digits, fraction_places, from_radix, to_radix,
+};
 use std::cmp::Ordering::{self, Equal};
 
 /// The digits of a number to some base, as ±0.digits * base^exponent.
@@ -31,6 +33,23 @@ const MIXED: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq
 
 fn letters(base: u8) -> &'static [u8] {
     if base <= 36 { LOWER } else { MIXED }
+}
+
+/// What each letter stands for, for bases up to 36 and for those above. All other letters stand for 255.
+const LOWER_PLACES: [u8; 256] = places_of_letters(LOWER, true);
+const MIXED_PLACES: [u8; 256] = places_of_letters(MIXED, false);
+
+const fn places_of_letters(letters: &[u8], is_case_ignored: bool) -> [u8; 256] {
+    let mut table = [u8::MAX; 256];
+    let mut place = 0;
+    while place < letters.len() {
+        table[letters[place] as usize] = place as u8;
+        if is_case_ignored {
+            table[letters[place].to_ascii_uppercase() as usize] = place as u8;
+        }
+        place += 1;
+    }
+    table
 }
 
 fn check_base(base: u8) -> Result<()> {
@@ -93,26 +112,89 @@ pub fn to_text(
         Kind::Zero => return Ok((plain("0".repeat(count)), Equal)),
         Kind::Regular => {}
     }
-    let (places, exponent, direction) = places_of(x.part(), base, count, c)?;
-    let letters = letters(base);
-    let digits = places.iter().map(|&place| char::from(letters[usize::from(place)])).collect();
+    let bits_each = f64::from(base).log2();
+    // The logarithm of x to the base gives its number of digits before the point. It is only a guess.
+    let top = x.part().digits.last().copied().unwrap_or(1 << 63) as f64;
+    let before = ((x.exponent as f64 - 64.0 + top.log2()) / bits_each).floor() as i64 + 1;
+    let (places, exponent, direction) = match quick_places(x.part(), base, count, before, c)? {
+        Some(found) => found,
+        None => places_of(x.part(), base, count, before, c)?,
+    };
     c.flags.inexact |= direction != Equal;
-    Ok((Text { is_negative, digits, exponent }, direction))
+    Ok((Text { is_negative, digits: in_letters(places, base)?, exponent }, direction))
+}
+
+/// Turns places into letters, in the same memory.
+fn in_letters(mut places: Vec<u8>, base: u8) -> Result<String> {
+    if base <= 10 {
+        places.iter_mut().for_each(|place| *place += b'0');
+    } else {
+        let letters = letters(base);
+        places.iter_mut().for_each(|place| *place = letters[usize::from(*place)]);
+    }
+    String::from_utf8(places).map_err(|_| Error::invalid("all digits are letters of ASCII"))
 }
 
 /// The first `count` digits as numbers, the exponent of the base, and the direction.
+type Rounded = (Vec<u8>, i64, Ordering);
+
+/// The digits of the fraction |x| / base^before, computed with a little more than `count` of them. They come out one
+/// after the other, without a division. There is no result if `before` was guessed wrong, or if what follows after the
+/// last digit is too close to 0, 1/2 or 1 to be sure. That includes everything that is exact.
+fn quick_places(
+    x: Part<'_>,
+    base: u8,
+    count: usize,
+    before: i64,
+    c: &Context,
+) -> Result<Option<Rounded>> {
+    if base.is_power_of_two() {
+        return Ok(None);
+    }
+    let size = fraction_digits(count, base);
+    let (power, twos) = power_of(base, before.saturating_abs(), size, c)?;
+    let twos = if before < 0 { twos } else { -twos };
+    let x_part = Part { exponent: x.exponent.saturating_add(twos), ..x };
+    let number = Approximation::from_part(x_part, size)?;
+    let fraction = match before {
+        0 => number,
+        1.. => number.divided_by(&power, size, c)?,
+        _ => number.times(&power, size, c)?,
+    };
+    let Some((mut digits, error)) = fraction.into_fraction() else { return Ok(None) };
+    let found = fraction_places(digits.get_mut(), error, base, count, &c.limits)?;
+    let Some(Places { mut places, rest, error }) = found.filter(|found| found.rest > 0) else {
+        return Ok(None);
+    };
+    const HALF: u128 = 1 << 127;
+    let grows = match c.rounding.grows(x.is_negative) {
+        Some(grows) => grows,
+        None if rest > HALF => true,
+        None if rest + error <= HALF => false,
+        None => return Ok(None),
+    };
+    if places[0] == 0 {
+        return Ok(None);
+    }
+    let mut exponent = before;
+    if grows && add_one_place(&mut places, base) {
+        // 99.9 became 100.
+        places[0] = 1;
+        exponent += 1;
+    }
+    Ok(Some((places, exponent, direction(grows, x.is_negative))))
+}
+
+/// The same for all numbers.
 ///
 /// x * base^k is rounded to a whole number that has `count` digits, for a suitable k.
 ///
 /// This ends. The power of the base is approximated with more and more digits, and rounding can only stay
 /// uncertain if x * base^k is a whole number or one half more. Then the odd part of base^|k| divides the
 /// digits of x or is at most 2 * base^count, so that at some point it is known exactly.
-fn places_of(x: Part<'_>, base: u8, count: usize, c: &Context) -> Result<(Vec<u8>, i64, Ordering)> {
+fn places_of(x: Part<'_>, base: u8, count: usize, mut before: i64, c: &Context) -> Result<Rounded> {
+    // A wrong guess shows below, because then there are too many or too few digits.
     let bits_each = f64::from(base).log2();
-    // The logarithm of x to the base gives its number of digits before the point. A wrong guess shows
-    // below, because then there are too many or too few digits.
-    let top = x.digits.last().copied().unwrap_or(1 << 63) as f64;
-    let mut before = ((x.exponent as f64 - 64.0 + top.log2()) / bits_each).floor() as i64 + 1;
     let mut size = digits_for((count as f64 * bits_each) as u64 + 80);
     let shrinks = direction(false, x.is_negative);
     loop {
@@ -172,7 +254,7 @@ fn scaled_to_whole(x: Part<'_>, base: u8, power: i64, size: usize, c: &Context) 
         return Ok(Scaled::Whole(to_integer(&whole, &mut inner)?.0.1, direction));
     }
     let is_exact = factor.is_exact() && power >= 0;
-    let number = Approximation::from_part(x, if is_exact { x.digits.len() } else { size });
+    let number = Approximation::from_part(x, if is_exact { x.digits.len() } else { size })?;
     let scaled = if is_exact {
         number.times(&factor, x.digits.len() + factor.part().digits.len(), c)?
     } else if power >= 0 {
@@ -250,7 +332,8 @@ pub fn to_shortest_text(x: &Float, base: u8, c: &Context) -> Result<Text> {
 
 impl Text {
     fn parsed(&self, base: u8) -> Parsed {
-        let places = self.digits.bytes().filter_map(|letter| place_of(letter, base)).collect();
+        let table = if base <= 36 { &LOWER_PLACES } else { &MIXED_PLACES };
+        let places = self.digits.bytes().map(|letter| table[usize::from(letter)]).collect();
         let kind = Kind::Regular;
         Parsed {
             is_negative: self.is_negative,
@@ -325,17 +408,6 @@ fn starts_with(text: &[u8], word: &str) -> bool {
     text.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word.as_bytes()))
 }
 
-fn place_of(letter: u8, base: u8) -> Option<u8> {
-    let place = match letter {
-        b'0'..=b'9' => letter - b'0',
-        b'a'..=b'z' if base > 36 => letter - b'a' + 36,
-        b'a'..=b'z' => letter - b'a' + 10,
-        b'A'..=b'Z' => letter - b'A' + 10,
-        _ => return None,
-    };
-    (place < base).then_some(place)
-}
-
 fn parse(text: &[u8], base: u8) -> Option<(Parsed, usize)> {
     let is_space = |letter: &&u8| matches!(letter, b' ' | b'\t'..=b'\r');
     let mut at = text.iter().take_while(is_space).count();
@@ -372,6 +444,9 @@ fn parse(text: &[u8], base: u8) -> Option<(Parsed, usize)> {
 
 /// NaN or infinity, and its length.
 fn parse_word(text: &[u8], base: u8) -> Option<(Kind, usize)> {
+    if matches!(text.first(), Some(b'0'..=b'9' | b'.')) {
+        return None;
+    }
     let is_plain = base <= 16;
     let words = [
         ("@nan@", Kind::Nan, true),
@@ -394,22 +469,48 @@ fn parse_word(text: &[u8], base: u8) -> Option<(Kind, usize)> {
     Some((kind, used))
 }
 
+/// Turns letters into places in blocks, which vectors can do, for a base up to 10. Stops before a block that has other
+/// letters, and says how many it did.
+fn read_blocks(places: &mut [u8], text: &[u8], base: u8) -> usize {
+    let mut count = 0;
+    for (places, text) in places.as_chunks_mut::<16>().0.iter_mut().zip(text.as_chunks::<16>().0) {
+        let mut largest = 0;
+        for (place, &letter) in places.iter_mut().zip(text) {
+            *place = letter.wrapping_sub(b'0');
+            largest = largest.max(*place);
+        }
+        if largest >= base {
+            break;
+        }
+        count += 16;
+    }
+    count
+}
+
 /// The digits with at most one point, how many of them are before it, and how many letters that were.
 fn parse_places(text: &[u8], base: u8) -> Option<(Vec<u8>, i64, usize)> {
-    let mut places = Vec::new();
-    let mut point = None;
-    let mut used = 0;
-    for &letter in text {
-        if letter == b'.' && point.is_none() {
-            point = Some(places.len());
-        } else {
-            let Some(place) = place_of(letter, base) else { break };
-            places.push(place);
+    let table = if base <= 36 { &LOWER_PLACES } else { &MIXED_PLACES };
+    // Turns letters into places as long as they are some, and counts them.
+    let read = |places: &mut [u8], text: &[u8]| {
+        let mut count = if base <= 10 { read_blocks(places, text, base) } else { 0 };
+        for (place, &letter) in places[count..].iter_mut().zip(&text[count..]) {
+            *place = table[usize::from(letter)];
+            if *place >= base {
+                break;
+            }
+            count += 1;
         }
-        used += 1;
+        count
+    };
+    let mut places = vec![0; text.len()];
+    let before = read(&mut places, text);
+    let (mut count, mut used) = (before, before);
+    if text.get(before) == Some(&b'.') {
+        count += read(&mut places[before..], &text[before + 1..]);
+        used = count + 1;
     }
-    let before = point.unwrap_or(places.len()) as i64;
-    (!places.is_empty()).then_some((places, before, used))
+    places.truncate(count);
+    (count > 0).then_some((places, before as i64, used))
 }
 
 impl Parsed {
@@ -453,20 +554,22 @@ impl Parsed {
         let whole = from_radix(&self.places, self.base, &c.limits)?;
         let power = self.exponent.saturating_sub(self.places.len() as i64);
         let mut size = digits_for(c.precision.saturating_add(40));
+        let is_negative = self.is_negative;
         // This ends, because at last all of the power is there, and then nothing is uncertain.
         loop {
             c.limits.check()?;
             let (factor, twos) = power_of(self.base, power, size, c)?;
             let twos = twos.saturating_add(self.twos);
-            let number = Float::from_digits(self.is_negative, &whole, twos)?;
-            if factor.is_exact() {
-                return if power < 0 {
-                    divide_parts(out, number.part(), factor.part(), c)
-                } else {
-                    multiply_parts(out, number.part(), factor.part(), c)
-                };
+            let part = factor.part();
+            if power < 0 && factor.is_exact() {
+                let exponent = twos.saturating_sub(part.exponent - 64 * part.digits.len() as i64);
+                return divide_whole(out, &whole, part.digits, exponent, is_negative, c);
             }
-            let number = Approximation::from_part(number.part(), size);
+            let number = Float::from_digits(is_negative, &whole, twos)?;
+            if factor.is_exact() {
+                return multiply_parts(out, number.part(), part, c);
+            }
+            let number = Approximation::from_part(number.part(), size)?;
             let x = if power < 0 {
                 number.divided_by(&factor, size, c)?
             } else {
