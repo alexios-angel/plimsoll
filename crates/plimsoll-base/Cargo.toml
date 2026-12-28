@@ -1,0 +1,11 @@
+[package]
+name = "plimsoll-base"
+description = "What all of Plimsoll shares: errors, and limits on time and memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
