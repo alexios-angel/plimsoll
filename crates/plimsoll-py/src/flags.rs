@@ -1,4 +1,4 @@
-//! What happened since somebody last looked.
+//! The flags: what happened in a context since they were last cleared.
 
 use plimsoll_number as number;
 use pyo3::prelude::*;
@@ -17,7 +17,7 @@ pub(crate) struct Flags {
     nan: bool,
     /// A result had to be rounded.
     inexact: bool,
-    /// A conversion or a comparison made no sense, such as NaN to an int.
+    /// cmp or cmpabs was asked about NaN.
     range: bool,
 }
 

@@ -132,6 +132,7 @@ def test_numbers_come_in_and_go_out_exactly():
     assert c.mpf(0).man_exp == (0, 0)
     assert c.mpf(True) == 1
     assert c.mpf("ff.8", base=16) == 255.5
+    assert c.mpf(" 0.75\n") == 0.75
     x = c.mpf(-2.5)
     whole = [int(x), math.trunc(x), math.floor(x), math.ceil(x), round(x)]
     assert whole == [-2, -2, -3, -2, -2]
@@ -171,6 +172,7 @@ def test_functions():
     assert c.fdot([1e100, 1], np.array([1.0, 3.0]), rounding="d") == 1e100
     assert c.isint(4) and not c.isint(4.5) and c.signbit(-0.0) and c.isinf(math.inf)
     assert (c.nstr(1 / 3), c.nstr(1 / 3, 3, base=3)) == ("0.333333", "0.100")
+    assert c.nstr(2, n=2) == "2.0"
 
 
 def test_options_hold_for_one_call():
@@ -216,6 +218,16 @@ def test_arrays():
     assert [c.mpf(kind(3)) for kind in (np.int8, np.uint64, np.float32, np.longdouble)] == [3] * 4
     long = np.longdouble(1) / 3
     assert Context(prec=64).mpf(long).as_integer_ratio() == long.as_integer_ratio()
+    texts = c.mpf(np.array([["0.1", "-2"], ["1e3", "inf"]]))
+    assert (texts == np.array([[0.1, -2], [1000, math.inf]])).all()
+    assert (c.mpf(np.array(["ff", "-1"]), base=16) == np.array([255, -1])).all()
+
+
+def nested():
+    """An array with itself inside."""
+    array = np.empty(1, dtype=object)
+    array[0] = array
+    return array
 
 
 WRONG: list[tuple[type[Exception], Any]] = [
@@ -226,13 +238,22 @@ WRONG: list[tuple[type[Exception], Any]] = [
     (TypeError, lambda c: c.sqrt(2, digits=5)),
     (TypeError, lambda c: c.fsum(["1"])),
     (TypeError, lambda c: c.sqrt(np.array(["a"]))),
+    (TypeError, lambda c: c.sqrt(np.float64)),
+    (TypeError, lambda c: c.sqrt(nested())),
+    (TypeError, lambda c: c.mpf(10, base=16)),
+    (TypeError, lambda c: c.mpf(np.array([1.5]), base=16)),
     (ValueError, lambda c: Context(prec=0)),
     (ValueError, lambda c: Context(rounding="x")),
     (ValueError, lambda c: c.sqrt(2, prec=0)),
+    (ValueError, lambda c: c.mpf(0, prec=0)),
+    (ValueError, lambda c: c.sqrt(2, seconds=-1)),
+    (ValueError, lambda c: c.sqrt(2, megabytes=-1)),
+    (ValueError, lambda c: c.sqrt(2, megabytes=math.nan)),
     (ValueError, lambda c: c.mpf("0.1.2")),
     (ValueError, lambda c: c.mpf("1", base=1)),
     (ValueError, lambda c: c.nstr(1, 0)),
     (ValueError, lambda c: c.mpf(1) + Context(prec=53).mpf(1)),
+    (ValueError, lambda c: c.mpf(1) % Context(prec=53).mpf(1)),
     (ValueError, lambda c: c.fdot([1], [1, 2])),
     (Unsupported, lambda c: c.sqrt(1j)),
     (OverflowError, lambda c: c.ldexp(1, 1 << 64)),
@@ -246,6 +267,13 @@ def test_what_makes_no_sense_is_refused(error, call):
         call(DOUBLES)
 
 
+def test_messages_name_the_type_and_not_everything_in_it():
+    wrong: Any = [1.0] * 1000
+    with pytest.raises(TypeError, match=r"^expected a number, not list\. .*numpy\.array") as raised:
+        DOUBLES.sqrt(wrong)
+    assert len(str(raised.value)) < 200
+
+
 def test_limits():
     x = Context(prec=30_000_000).fdiv(1, 3)
     start = time.monotonic()
@@ -254,6 +282,9 @@ def test_limits():
     assert time.monotonic() - start < 1
     with pytest.raises(LimitReached, match="memory"):
         x.context.sqrt(x, megabytes=1)
+    # Many short calculations are a long call, too.
+    with pytest.raises(LimitReached, match="time"):
+        DOUBLES.fmul(np.arange(1e6), 3, seconds=0.01)
 
 
 def test_other_threads_run_meanwhile():

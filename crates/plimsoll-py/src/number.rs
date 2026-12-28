@@ -3,7 +3,7 @@
 use crate::arithmetic::{Operation, of_pair};
 use crate::context::{Answer, Context, is_long, keep};
 use crate::errors::Failure;
-use crate::read::{Exact, read};
+use crate::read::{Exact, read, read_float};
 use crate::work::run;
 use crate::write::write_integer;
 use plimsoll_number as number;
@@ -17,7 +17,7 @@ use std::cmp::Ordering;
 /// A binary floating-point number. A context makes it: Context(prec=53).mpf("0.1").
 ///
 /// Its operators round as that context says. The other number has to belong to the same context, or be exact, such as
-/// an int, a float or a Fraction.
+/// an int, a float or a Fraction. Only % takes no Fraction such as 1/3, which has no end in binary.
 #[pyclass(frozen, module = "plimsoll", name = "mpf")]
 pub struct Number {
     pub value: Float,
@@ -63,7 +63,8 @@ impl Number {
     }
 }
 
-/// `x + y` and so on, where `own` is one of them. If the other one is no number, it is asked what it wants.
+/// `x + y` and so on, where `own` is one of them. If the other one is not a number, Python tries that object's own
+/// operator.
 #[inline(always)]
 fn operator<'py>(
     operation: Operation,
@@ -118,10 +119,21 @@ pub(crate) fn floor_remainder(
     number::round(&rest, c)
 }
 
-fn remainder<'py>(x: &Float, y: &Float, own: &Bound<'py, Number>) -> Answer<'py> {
-    let context = own.get().context.bind(own.py());
+/// `x % y`, where `own` is one of them.
+fn remainder<'py>(
+    own: &Bound<'py, Number>,
+    other: &Bound<'py, PyAny>,
+    is_swapped: bool,
+) -> Answer<'py> {
+    let py = own.py();
+    let Number { value, context, .. } = own.get();
+    if other.cast::<Number>().is_ok_and(|other| !other.get().context.is(context)) {
+        return Err(mixed());
+    }
+    let Some(other) = read_float(other)? else { return Ok(py.NotImplemented().into_bound(py)) };
+    let (x, y) = if is_swapped { (&*other, value) } else { (value, &*other) };
     let is_long = is_long(x) || is_long(y);
-    Context::number(context, None, is_long, |out, c| keep(out, floor_remainder(x, y, c)))
+    Context::number(context.bind(py), None, is_long, |out, c| keep(out, floor_remainder(x, y, c)))
 }
 
 /// Python's rule for all numbers: those that are equal have the same hash, whatever their type. It is described in its
@@ -221,17 +233,11 @@ impl Number {
     }
 
     fn __mod__<'py>(slf: &Bound<'py, Self>, other: &Bound<'py, PyAny>) -> Answer<'py> {
-        match read(other)? {
-            Some(Exact::Float(y)) => remainder(&slf.get().value, &y, slf),
-            _ => Ok(slf.py().NotImplemented().into_bound(slf.py())),
-        }
+        remainder(slf, other, false)
     }
 
     fn __rmod__<'py>(slf: &Bound<'py, Self>, other: &Bound<'py, PyAny>) -> Answer<'py> {
-        match read(other)? {
-            Some(Exact::Float(x)) => remainder(&x, &slf.get().value, slf),
-            _ => Ok(slf.py().NotImplemented().into_bound(slf.py())),
-        }
+        remainder(slf, other, true)
     }
 
     fn __neg__<'py>(&self, py: Python<'py>) -> Answer<'py> {

@@ -12,7 +12,7 @@ use pyo3::types::PyDict;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// Python runs what belongs to a signal only when it is asked to. More often than this isn't needed.
+/// Python runs the handlers of signals only when it is asked to. Asking more often than this has no use.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(50);
 
 /// `prec=`, `rounding=`, `seconds=` and `megabytes=`, for a single call.
@@ -49,11 +49,18 @@ impl Options {
                     limits
                 }
                 "seconds" => limits.with_seconds(value.extract()?).map_err(Failure)?,
-                "megabytes" => limits.with_bytes((value.extract::<f64>()? * 1e6) as usize),
+                "megabytes" => {
+                    let size: f64 = value.extract()?;
+                    if size.is_nan() || size < 0.0 {
+                        let why = format!("{size} is not a valid number of megabytes");
+                        return Err(PyValueError::new_err(why));
+                    }
+                    limits.with_bytes((size * 1e6) as usize)
+                }
                 other => {
                     let why = format!(
-                        "there is no argument {other:?}; besides the numbers there are prec, rounding, seconds and \
-                         megabytes"
+                        "there is no option {other:?}. All functions that return a number or a text have the options \
+                         prec, rounding, seconds and megabytes"
                     );
                     return Err(PyTypeError::new_err(why));
                 }

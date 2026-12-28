@@ -74,26 +74,27 @@ functions! {
     /// What is left of x after the nearest multiple of y was taken away, as in IEEE 754.
     remainder(x, y) = number::remainder;
 
-    /// The largest whole number that isn't above x.
+    /// The largest whole number that isn't above x. It is then rounded like every result.
     floor(x) = |x, c| number::to_whole_first(x, Whole::By(Round::Down), c);
-    /// The smallest whole number that isn't below x.
+    /// The smallest whole number that isn't below x. It is then rounded like every result.
     ceil(x) = |x, c| number::to_whole_first(x, Whole::By(Round::Up), c);
-    /// The nearest whole number. Halves go to the even one.
+    /// The nearest whole number, with halves going to the even one. It is then rounded like every result.
     nint(x) = |x, c| number::to_whole_first(x, Whole::By(Round::Nearest), c);
-    /// The whole number before the point.
+    /// The whole number before the point. It is then rounded like every result.
     trunc(x) = |x, c| number::to_whole_first(x, Whole::By(Round::Zero), c);
-    /// The nearest whole number. Halves go away from zero, as at school.
+    /// The nearest whole number, with halves going away from zero, as at school. It is then rounded like every result.
     round(x) = |x, c| number::to_whole_first(x, Whole::HalfAway, c);
     /// The next whole number in the direction of rounding= with as many bits as a result. It is rounded in one step.
     rint(x) = |x, c: &mut number::Context| number::to_whole(x, Whole::By(c.rounding), c);
     /// x - floor(x), which is never negative. What comes after the point, with the sign of x, is modf(x)[0].
     frac(x) = |x, c| floor_remainder(x, &Float::from(1), c);
 
-    /// The next number above x that has as many bits as x.
+    /// The next number above x that has as many bits as x. A float has 53 of them, and an int 64 or more. For the next
+    /// number of the context, make x one first: c.nextabove(c.mpf(x)).
     nextabove(x) = |x, c| Ok((number::next_above(x, c)?, Ordering::Equal));
-    /// The next number below x that has as many bits as x.
+    /// The next number below x that has as many bits as x. See nextabove.
     nextbelow(x) = |x, c| Ok((number::next_below(x, c)?, Ordering::Equal));
-    /// The next number after x in the direction of y that has as many bits as x.
+    /// The next number after x in the direction of y that has as many bits as x. See nextabove.
     nexttoward(x, y) = |x, y, c| Ok((number::next_toward(x, y, c)?, Ordering::Equal));
 }
 
@@ -303,7 +304,7 @@ impl Context {
     }
 
     /// The text of x with n digits, to a base from 2 to 62.
-    #[pyo3(signature = (x, n = 6, /, base = 10, **options))]
+    #[pyo3(signature = (x, /, n = 6, base = 10, **options))]
     fn nstr<'py>(
         slf: &Bound<'py, Self>,
         x: &Bound<'py, PyAny>,

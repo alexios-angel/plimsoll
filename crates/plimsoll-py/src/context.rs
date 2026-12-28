@@ -5,10 +5,11 @@ use crate::errors::Failure;
 use crate::flags::{Flags, bits};
 use crate::number::Number;
 use crate::object;
-use crate::read::{Exact, read, read_float};
+use crate::read::{Exact, is_array, read, read_float};
 use crate::work::{Options, read_rounding, rounding_letter, run};
 use plimsoll_number as number;
 use plimsoll_number::{ExponentRange, Float, Result, Round};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 use std::borrow::Cow;
@@ -16,6 +17,10 @@ use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// How results are rounded, and what happened on the way. All functions are its methods.
+///
+/// Each function that returns a number or a text takes four options, which hold for this call: prec= and rounding=
+/// replace the settings of the context, and seconds= and megabytes= are limits. A call that would exceed one of them
+/// raises LimitReached. For an array, seconds= holds for all entries together, and megabytes= for each one.
 ///
 /// The settings never change, so threads may share a context. Functions only raise its flags. Nothing clears them but
 /// you.
@@ -38,8 +43,8 @@ pub(crate) type Found<'py> = PyResult<Option<Bound<'py, PyAny>>>;
 pub(crate) type Function<const N: usize> =
     dyn Fn(&mut Float, [&Float; N], &mut number::Context) -> Result<Ordering> + Sync;
 
-/// Work with longer numbers than this lets other threads of Python run. For shorter ones, that takes longer than the
-/// work.
+/// Work with longer numbers than this lets other threads of Python run. For shorter ones, switching to them and back
+/// takes longer than the work.
 pub(crate) const LONG: u64 = 1 << 15;
 
 pub(crate) fn is_long(x: &Float) -> bool {
@@ -69,6 +74,8 @@ impl Context {
         c.exponents = self.exponents;
         if let Some(options) = options {
             options.change(&mut c);
+            // Short calculations never look at the clock, but an array can have many of them.
+            c.limits.check().map_err(Failure)?;
         }
         let result = if is_long || c.precision > LONG {
             run(py, &mut c, work)
@@ -209,7 +216,7 @@ impl Context {
     }
 
     /// A number, rounded once: from an int, a float, a Fraction or a text such as "0.1", or from an array of them. Only
-    /// text has a base. With base 0, a prefix such as 0x says which one it is.
+    /// text has a base, from 2 to 62. With base 0, a prefix such as 0x says which one it is.
     #[pyo3(signature = (x, /, base = 10, **options))]
     fn mpf<'py>(
         slf: &Bound<'py, Self>,
@@ -218,20 +225,27 @@ impl Context {
         options: Option<&Bound<'py, PyDict>>,
     ) -> Answer<'py> {
         let options = Options::read(options)?;
-        let once = |[x]: [&Bound<'py, PyAny>; 1]| Context::rounded(slf, x, options.as_ref());
+        let once = |[x]: [&Bound<'py, PyAny>; 1]| {
+            let Ok(text) = x.cast::<PyString>() else {
+                if base != 10 && !is_array(x)? {
+                    return Err(PyTypeError::new_err("only text has a base"));
+                }
+                return Context::rounded(slf, x, options.as_ref());
+            };
+            let text = text.to_cow()?;
+            let is_long = text.len() as u64 > LONG / 4;
+            // Like Python's float, this allows spaces at both ends.
+            let text = text.trim_end();
+            let work = |out: &mut Float, c: &mut number::Context| {
+                keep(out, number::from_text(text, base, c))
+            };
+            Context::number(slf, options.as_ref(), is_long, work).map(Some)
+        };
         if let Some(number) = once([x])? {
             return Ok(number);
         }
-        if let Ok(text) = x.cast::<PyString>() {
-            let text = text.to_cow()?;
-            let is_long = text.len() as u64 > LONG / 4;
-            return Context::number(slf, options.as_ref(), is_long, |out, c| {
-                keep(out, number::from_text(&text, base, c))
-            });
-        }
-        match arrays::round_doubles(slf, x, options.as_ref())? {
-            Some(numbers) => Ok(numbers),
-            None => arrays::map([x], &once),
-        }
+        let doubles =
+            if base == 10 { arrays::round_doubles(slf, x, options.as_ref())? } else { None };
+        doubles.map_or_else(|| arrays::map([x], &once), Ok)
     }
 }

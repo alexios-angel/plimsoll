@@ -8,7 +8,7 @@ use crate::number::Number;
 use plimsoll_number::{Float, Fraction, Integer};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyComplex, PyFloat, PyInt, PyString};
+use pyo3::types::{PyBytes, PyComplex, PyFloat, PyInt, PyList, PyString, PyTuple};
 use std::borrow::Cow;
 
 /// What a number of Python is exactly.
@@ -121,14 +121,21 @@ pub(crate) fn read_one<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, Flo
     read_float(object)?.ok_or_else(|| no_number(object))
 }
 
-/// The error for something that is no number.
+/// The error for something that is not a number.
 #[cold]
 pub(crate) fn no_number(object: &Bound<'_, PyAny>) -> PyErr {
     if object.is_instance_of::<PyComplex>() {
         return Unsupported::new_err("not supported yet: complex numbers");
     }
-    let is_text = object.is_instance_of::<PyString>();
-    let hint = if is_text { ". The function mpf turns text into a number" } else { "" };
-    let kind = object.get_type();
-    PyTypeError::new_err(format!("{object:?} of {kind} is not a number{hint}"))
+    let hint = if object.is_instance_of::<PyString>() {
+        ". The function mpf turns text into a number"
+    } else if object.is_instance_of::<PyList>() || object.is_instance_of::<PyTuple>() {
+        ". Many functions take an array, which numpy.array makes of a list"
+    } else {
+        ""
+    };
+    match object.get_type().name() {
+        Ok(kind) => PyTypeError::new_err(format!("expected a number, not {kind}{hint}")),
+        Err(error) => error,
+    }
 }
