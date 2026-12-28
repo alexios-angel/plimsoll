@@ -225,7 +225,7 @@ Otherwise the safe loops run. They give the same digits, and a test compares the
 | [`found.rs`](../crates/plimsoll-number/tests/found.rs) | every question that was once answered wrongly |
 | tests inside `plimsoll-digits` | multiplying and dividing digit by digit as in school, and error bounds against real errors |
 | [`./compare`](../compare) | MPFR 4.2.2: 1,000,000 random questions, a third of them nasty |
-| [`tests/break.py`](../tests/break.py) | nothing: it breaks the code in 59 places, and each time a test has to fail |
+| [`tests/break.py`](../tests/break.py) | nothing: it breaks the code in dozens of places, and each time a test has to fail |
 
 When a difference turns up, `./compare` makes the question as small as it can. Then somebody has to find
 out who is right, with more digits and a second method.

@@ -347,8 +347,8 @@ the rounding for all operations.
 - **Small numbers are checked completely.** All pairs of numbers of up to 6 bits, over a few exponents
   and in all five roundings, are compared with exact fractions. With their relatives, that makes 24
   million results in each test run.
-- **The tests are tested.** `tests/break.py` plants 59 mistakes in the code, one at a time, and looks
-  whether a test notices.
+- **The tests are tested.** `tests/break.py` plants dozens of mistakes in the code, one at a time, and
+  looks whether a test notices.
 - **The proofs are next to the code.** Whoever changes a loop sees what its error may be, and why.
 
 `./compare` also turned up a few faults in MPFR itself, such as flags that are not raised. They are in
