@@ -6,7 +6,7 @@
 
 use crate::context::{Context, Round};
 use crate::float::{Digits, Float, INLINE, Kind};
-use crate::round::{direction, unused_bits};
+use crate::round::{Below, Raw, direction, unused_bits};
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 use std::hint::select_unpredictable;
@@ -42,8 +42,19 @@ impl Context {
         out: &mut Float,
         x: Long<N>,
     ) -> Result<Ordering> {
+        self.finish_short_at(out, x, unused_bits(self.precision))
+    }
+
+    /// The same, but the last `unused` bits of the lowest digit become 0. There are less than 64 of them, and
+    /// at least as many as the precision leaves.
+    #[inline(always)]
+    pub(crate) fn finish_short_at<const N: usize>(
+        &mut self,
+        out: &mut Float,
+        x: Long<N>,
+        unused: u32,
+    ) -> Result<Ordering> {
         let Long { is_negative, mut exponent, mut digits, next, is_more } = x;
-        let unused = unused_bits(self.precision);
         // The bits that are cut off, moved to the top of a word. Whatever is lower only counts as "not zero",
         // and one bit at the bottom says that.
         let low = digits[0];
@@ -204,6 +215,63 @@ pub(crate) fn add<const N: usize>(
     c.finish_short(out, Long { is_negative, exponent, digits: moved, next, is_more: false })
 }
 
+/// Rounds ±0.digits * 2^exponent, for any number of digits.
+#[inline(never)]
+pub(crate) fn round<const N: usize>(
+    out: &mut Float,
+    digits: &[u64],
+    exponent: i64,
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let raw = Raw { is_negative, exponent, digits, is_more: false };
+    let mut padded = [0; N];
+    let (rest, top) = match digits.split_last_chunk::<N>() {
+        Some(parts) => parts,
+        None if N > INLINE => return c.finish(out, raw),
+        None => {
+            padded[N - digits.len()..].copy_from_slice(digits);
+            (&[][..], &padded)
+        }
+    };
+    let shift = top[N - 1].leading_zeros();
+    if shift == 64 {
+        return c.finish(out, raw);
+    }
+    let (mut below, mut next, mut is_more) = (0, 0, false);
+    if let Some((&digit, rest)) = rest.split_last() {
+        let after = rest.last().copied().unwrap_or(0);
+        (below, next) = (digit, shift_up(digit, after, shift));
+        is_more = after << shift != 0 || rest.iter().rev().skip(1).any(|&digit| digit != 0);
+    }
+    let exponent = exponent - i64::from(shift);
+    if N > INLINE
+        && let Some(to) = out.prepare(c.precision)?.first_chunk_mut::<N>()
+    {
+        move_up(to, top, below, shift);
+        (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);
+        return c.finish_here(out, Below { next, is_more });
+    }
+    let mut digits = [0; N];
+    move_up(&mut digits, top, below, shift);
+    c.finish_short(out, Long { is_negative, exponent, digits, next, is_more })
+}
+
+/// All digits, moved up by less than 64 bits. The highest ones of `below` come in. As a function of its own this
+/// tells the compiler that the two lists don't overlap, so that it can use vectors.
+#[inline]
+pub(crate) fn move_up<const N: usize>(
+    out: &mut [u64; N],
+    digits: &[u64; N],
+    below: u64,
+    shift: u32,
+) {
+    out[0] = shift_up(digits[0], below, shift);
+    for i in 1..N {
+        out[i] = shift_up(digits[i], digits[i - 1], shift);
+    }
+}
+
 /// All digits, moved down by less than 64 bits.
 #[inline(always)]
 fn moved_down<const N: usize>(x: &[u64; N], shift: u32) -> [u64; N] {
@@ -236,6 +304,21 @@ pub(crate) fn is_below<const N: usize>(x: &[u64; N], y: &[u64; N]) -> bool {
     borrow
 }
 
+/// The lower and the upper half of a product.
+#[inline(always)]
+pub(crate) fn product<const N: usize>(x: &[u64; N], y: &[u64; N]) -> [[u64; N]; 2] {
+    let mut product = [[0; N]; 2];
+    let all = product.as_flattened_mut();
+    for i in 0..N {
+        let mut carry = 0;
+        for j in 0..N {
+            (all[i + j], carry) = x[j].carrying_mul_add(y[i], all[i + j], carry);
+        }
+        all[i + N] = carry;
+    }
+    product
+}
+
 /// The product of two regular numbers.
 #[inline(never)]
 pub(crate) fn multiply<const N: usize>(
@@ -247,17 +330,8 @@ pub(crate) fn multiply<const N: usize>(
     let (Some(x), Some(y)) = (digits_of::<N>(a), digits_of::<N>(b)) else {
         return crate::multiply::multiply_any(out, a, b, c);
     };
-    let mut product = [[0u64; N]; 2];
-    let all = product.as_flattened_mut();
-    for i in 0..N {
-        let mut carry = 0;
-        for j in 0..N {
-            (all[i + j], carry) = x[j].carrying_mul_add(y[i], all[i + j], carry);
-        }
-        all[i + N] = carry;
-    }
-    let is_more = all[..N - 1].iter().fold(0, |any, &digit| any | digit) != 0;
-    let [low, mut digits] = product;
+    let [low, mut digits] = product(x, y);
+    let is_more = low[..N - 1].iter().fold(0, |any, &digit| any | digit) != 0;
     let mut next = low[N - 1];
     // The product of two fractions from 1/2 to 1 is at least 1/4.
     let shift = digits[N - 1].leading_zeros() & 1;

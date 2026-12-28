@@ -6,7 +6,7 @@ use crate::context::Context;
 use crate::float::Float;
 use crate::root::{half_up, inverse_root_any, root_any};
 use crate::round::unused_bits;
-use crate::short::{Long, digits_of, is_below, shift_down};
+use crate::short::{Long, digits_of, is_below, shift_down, shift_up};
 use plimsoll_base::Result;
 use plimsoll_digits::{divide_fixed, quotient_below, root_below, root_fixed};
 use std::cmp::Ordering;
@@ -22,7 +22,50 @@ pub(crate) fn divide<const N: usize>(
     let (Some(x), Some(y)) = (digits_of::<N>(a), digits_of::<N>(b)) else {
         return crate::divide::divide_any(out, a, b, c);
     };
-    // If a's digits aren't below those of b, the quotient is 1 + (a - b) / b.
+    let is_negative = a.is_negative != b.is_negative;
+    divide_digits(out, x, y, a.exponent - b.exponent, is_negative, c)
+}
+
+/// The quotient of two whole numbers that are not zero. They may have fewer digits than the result.
+#[inline(never)]
+pub(crate) fn divide_whole<const N: usize>(
+    out: &mut Float,
+    a: &[u64],
+    b: &[u64],
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (Some((x, x_exponent)), Some((y, y_exponent))) = (aligned::<N>(a), aligned::<N>(b)) else {
+        return crate::divide::divide_whole_any(out, a, b, is_negative, c);
+    };
+    divide_digits(out, &x, &y, x_exponent - y_exponent, is_negative, c)
+}
+
+/// A whole number of up to N digits as a fraction from 1/2 to 1, and its exponent. The highest digit is not 0.
+#[inline(always)]
+fn aligned<const N: usize>(digits: &[u64]) -> Option<([u64; N], i64)> {
+    let shift = digits.last()?.leading_zeros();
+    let empty = N.checked_sub(digits.len())?;
+    let mut moved = [0; N];
+    let mut below = 0;
+    for (moved, &digit) in moved[empty..].iter_mut().zip(digits) {
+        *moved = shift_up(digit, below, shift);
+        below = digit;
+    }
+    Some((moved, 64 * digits.len() as i64 - i64::from(shift)))
+}
+
+/// The quotient of two fractions from 1/2 to 1, times 2^exponent.
+#[inline(always)]
+fn divide_digits<const N: usize>(
+    out: &mut Float,
+    x: &[u64; N],
+    y: &[u64; N],
+    exponent: i64,
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    // If x isn't below y, the quotient is 1 + (x - y) / y.
     let is_large = !is_below(x, y);
     let (mut rest, mut borrow) = ([0; N], false);
     let mask = u64::from(is_large).wrapping_neg();
@@ -40,8 +83,7 @@ pub(crate) fn divide<const N: usize>(
         let above = if i + 1 < N { digits[i + 1] } else { 1 };
         digits[i] = shift_down(above, digits[i], shift);
     }
-    let exponent = a.exponent - b.exponent + i64::from(is_large);
-    let is_negative = a.is_negative != b.is_negative;
+    let exponent = exponent + i64::from(is_large);
     c.finish_short(out, Long { is_negative, exponent, digits, next, is_more: false })
 }
 

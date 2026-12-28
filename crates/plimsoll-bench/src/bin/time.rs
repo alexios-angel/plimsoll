@@ -4,7 +4,6 @@
 use clap::{arg, value_parser};
 use plimsoll_base::Random;
 use plimsoll_number::*;
-use std::cmp::Ordering;
 use std::hint::black_box;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -20,7 +19,7 @@ struct Data {
     z: Vec<Float>,
     out: Vec<Float>,
     integers: Vec<Integer>,
-    fractions: Vec<(bool, Vec<u64>, Vec<u64>)>,
+    fractions: Vec<Ratio>,
     doubles: Vec<f64>,
     texts: Vec<Text>,
     lines: Vec<String>,
@@ -109,17 +108,19 @@ fn find(name: &str) -> Option<(Work, Sizes, Shown)> {
             Floats,
             Shown::Results,
         ),
-        "to_integer" => {
-            (each!(|d, i| d.integers[i] = to_integer(&d.a[i], &mut d.c)?.0), Whole, Shown::Integers)
-        }
+        "to_integer" => (
+            each!(|d, i| to_integer_to(&mut d.integers[i], &d.a[i], &mut d.c)?),
+            Whole,
+            Shown::Integers,
+        ),
         "from_fraction" => (from_fractions, Floats, Shown::Results),
         "to_fraction" => (
-            each!(|d, i| d.fractions[i] = to_fraction(&d.a[i], &mut d.c)?),
+            each!(|d, i| to_fraction_to(&mut d.fractions[i], &d.a[i], &mut d.c)?),
             Floats,
             Shown::Fractions,
         ),
         "from_double" => (
-            each!(|d, i| round_to(&mut d.out[i], &Float::from(d.doubles[i]), &mut d.c)?),
+            each!(|d, i| from_f64_to(&mut d.out[i], d.doubles[i], &mut d.c)?),
             Floats,
             Shown::Results,
         ),
@@ -162,14 +163,11 @@ fn from_fractions(d: &mut Data) -> Result<()> {
 }
 
 fn compare_all(d: &mut Data) -> Result<()> {
-    d.sum = 0;
-    for i in 0..d.count {
-        d.sum += match compare(&d.a[i], &d.b[i], &mut d.c) {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
-        };
+    let mut sum = 0;
+    for (a, b) in d.a.iter().zip(&d.b) {
+        sum += compare(a, b, &mut d.c) as i64;
     }
+    d.sum = sum;
     Ok(())
 }
 

@@ -42,8 +42,8 @@ impl Context {
         raw: Raw<'_>,
         kept: u64,
     ) -> Result<Ordering> {
-        let zeros = raw.digits.iter().rev().take_while(|&&digit| digit == 0).count();
-        let digits = &raw.digits[..raw.digits.len() - zeros];
+        let digits = plimsoll_digits::trim(raw.digits);
+        let zeros = raw.digits.len() - digits.len();
         let Some(top) = digits.last() else {
             debug_assert!(false, "a zero has no digits to round");
             return Ok(self.zero(out, raw.is_negative, Equal));
@@ -55,7 +55,9 @@ impl Context {
         let to = out.prepare(self.precision)?;
         let unused = to.len() - digits_for(kept);
         let (low, to) = to.split_at_mut(unused);
-        low.fill(0);
+        if !low.is_empty() {
+            low.fill(0);
+        }
         let below = copy_top(to, digits, shift);
         let is_more = raw.is_more || below.is_more;
         let (direction, is_carry) =

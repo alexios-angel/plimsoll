@@ -1,6 +1,7 @@
 //! Questions that were once answered wrongly. Each was found by a comparison with MPFR.
 
 use plimsoll_number::*;
+use std::slice::from_ref;
 
 fn power(is_negative: bool, exponent: i64) -> Float {
     Float::from_digits(is_negative, &[1], exponent).unwrap()
@@ -42,6 +43,13 @@ fn a_precision_of_zero_is_refused() {
     assert!(div(&one, &Float::from(3), &mut c).is_err());
     assert!(sqrt(&Float::from(2), &mut c).is_err());
     assert!(rec_sqrt(&Float::from(2), &mut c).is_err());
+    assert!(sum(from_ref(&one), &mut c).is_err());
+    assert!(dot(from_ref(&one), from_ref(&one), &mut c).is_err());
+    assert!(from_f64(0.1, &mut c).is_err());
+    assert!(from_integer(false, &[3], 0, &mut c).is_err());
+    assert!(from_fraction(false, &[1], &[3], &mut c).is_err());
+    assert!(to_whole(&Float::from(2.5), Whole::HalfAway, &mut c).is_err());
+    assert!(round(&one, &mut c).is_err());
 }
 
 /// A long number that becomes zero or infinite keeps its memory for later. A sum that looks only at the digits must

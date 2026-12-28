@@ -51,6 +51,34 @@ pub(crate) fn divide_any(
     divide_parts(out, a.part(), b.part(), c)
 }
 
+/// The quotient of two whole numbers that are not zero, whatever their length.
+#[inline(never)]
+pub(crate) fn divide_whole_any(
+    out: &mut Float,
+    a: &[u64],
+    b: &[u64],
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (a, b) = (Float::from_digits(is_negative, a, 0)?, Float::from_digits(false, b, 0)?);
+    divide_parts(out, a.part(), b.part(), c)
+}
+
+/// `a / b` for two whole numbers that are not zero.
+pub(crate) fn divide_whole(
+    out: &mut Float,
+    a: &[u64],
+    b: &[u64],
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    with_count!(
+        c,
+        short_divide::divide_whole(out, a, b, is_negative, c),
+        divide_whole_any(out, a, b, is_negative, c)
+    )
+}
+
 /// The quotient when at least one of the two is not regular.
 #[cold]
 fn special_quotient(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Ordering {

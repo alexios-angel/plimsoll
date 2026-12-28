@@ -157,6 +157,7 @@ fn all_pairs() {
                 run("product", mul, quotient(x * y, 1024));
                 run("quotient", div, quotient(*x, *y));
             }
+            assert_eq!(a.partial_cmp(b), Some(x.cmp(y)));
             if *x > 0 && *y > 0 {
                 for c in &contexts {
                     let mut c = c.clone();
@@ -198,6 +199,51 @@ fn all_single_numbers() {
         }
     }
     println!("{count} results from single numbers");
+}
+
+/// How a number in units of 1/32 is rounded to a whole one.
+fn whole(x: i128, how: Whole) -> i128 {
+    let (floor, rest) = (x.div_euclid(32), x.rem_euclid(32));
+    let goes_up = match how {
+        Whole::By(Round::Down) => false,
+        Whole::By(Round::Up) => rest > 0,
+        Whole::By(Round::Zero) => rest > 0 && x < 0,
+        Whole::By(Round::Away) => rest > 0 && x > 0,
+        Whole::By(Round::Nearest) => rest > 16 || rest == 16 && floor % 2 != 0,
+        Whole::HalfAway => rest > 16 || rest == 16 && x > 0,
+    };
+    floor + i128::from(goes_up)
+}
+
+#[test]
+fn all_ways_to_whole_numbers() {
+    let mut count = 0u64;
+    // Numbers below one, too.
+    for x in numbers(8).chain((1..32).flat_map(|x| [x, -x])) {
+        let a = float(x);
+        for how in Round::ALL.map(Whole::By).into_iter().chain([Whole::HalfAway]) {
+            let mut c = Context::new(20).unwrap();
+            let expected = whole(x, how);
+            let order = (32 * expected).cmp(&x);
+            let (out, direction) = to_whole(&a, how, &mut c).unwrap();
+            let digits = [expected.unsigned_abs() as u64];
+            assert_eq!(out, Float::from_digits(expected < 0, &digits, 0).unwrap(), "{x} {how:?}");
+            assert_eq!((direction, out.is_negative()), (order, x < 0), "{x} {how:?}");
+            assert_eq!(c.flags.inexact, order != Equal, "{x} {how:?}");
+            if let Whole::By(rounding) = how {
+                let mut c = Context::new(20).unwrap();
+                c.rounding = rounding;
+                let ((is_negative, digits), direction) = to_integer(&a, &mut c).unwrap();
+                assert!(digits.last() != Some(&0) && is_negative == (expected < 0));
+                let size = digits.first().map_or(0, |&digit| i128::from(digit));
+                assert_eq!((size, digits.len() < 2), (expected.abs(), true), "{x} {how:?}");
+                assert_eq!((direction, c.flags.inexact), (order, order != Equal), "{x} {how:?}");
+                assert_eq!(i128::from(to_i64(&a, &mut c)), expected);
+            }
+            count += 1;
+        }
+    }
+    println!("{count} results from whole numbers");
 }
 
 #[test]

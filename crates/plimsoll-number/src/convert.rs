@@ -1,9 +1,9 @@
 //! Between numbers and whole numbers, fractions and doubles, and changes of precision, sign and exponent.
 
 use crate::context::{Context, ExponentRange, Round};
-use crate::divide::divide_parts;
-use crate::float::{Float, Kind, Part, digits_for};
-use crate::whole::{Whole, to_whole};
+use crate::float::{Float, Kind, Part};
+use crate::round::direction;
+use crate::short::{Long, shift_down};
 use plimsoll_base::{Error, Result};
 use std::cmp::Ordering::{self, Equal};
 
@@ -223,31 +223,90 @@ pub fn from_integer_to(
 /// assert!(to_integer(&Float::nan(), &mut c).is_err() && c.flags.range);
 /// ```
 pub fn to_integer(x: &Float, c: &mut Context) -> Result<(Integer, Ordering)> {
+    let mut out = Integer::default();
+    let direction = to_integer_to(&mut out, x, c)?;
+    Ok((out, direction))
+}
+
+/// The same, written into a whole number that exists already. After an error it is zero.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, to_integer_to};
+/// let mut c = Context::new(53).unwrap();
+/// let mut out = (false, vec![]);
+/// to_integer_to(&mut out, &Float::from(-7), &mut c).unwrap();
+/// assert_eq!(out, (true, vec![7]));
+/// ```
+pub fn to_integer_to(out: &mut Integer, x: &Float, c: &mut Context) -> Result<Ordering> {
+    let (is_negative, whole) = out;
+    *is_negative = false;
+    whole.clear();
     if !x.is_finite() {
         c.flags.range = true;
         return Err(Error::invalid("NaN and infinities are no whole numbers"));
     }
     if x.is_zero() {
-        return Ok(((false, Vec::new()), Equal));
+        return Ok(Equal);
     }
-    // All bits before the point, so that only what comes after it is rounded.
-    let mut exact = Context::new(x.exponent.max(1).unsigned_abs())?;
-    exact.exponents = ExponentRange::WIDEST;
-    let (whole, direction) = to_whole(x, Whole::By(c.rounding), &mut exact)?;
-    c.flags.inexact |= direction != Equal;
-    let mut digits = Vec::new();
-    if whole.is_regular() {
-        let Part { exponent, digits: from, .. } = whole.part();
-        // The point is at a multiple of 64 bits after moving down by the bits that are missing.
-        let count = digits_for(exponent.unsigned_abs());
-        crate::float::reserve(&mut digits, count.max(from.len()))?;
-        digits.resize(count.saturating_sub(from.len()), 0);
-        digits.extend_from_slice(from);
-        let shift = (exponent.wrapping_neg() & 63) as u32;
-        plimsoll_digits::shift_right(&mut digits, shift);
-        plimsoll_digits::trim_list(&mut digits);
+    let Part { exponent, digits, .. } = x.part();
+    // How many bits are after the point.
+    let after = 64 * digits.len() as i64 - exponent;
+    if after <= 0 {
+        move_up(whole, digits, after.unsigned_abs())?;
+        *is_negative = x.is_negative;
+        return Ok(Equal);
     }
-    Ok(((x.is_negative && !digits.is_empty(), digits), direction))
+    let after = after.unsigned_abs();
+    move_down(whole, digits, after)?;
+    let (is_half, is_more) = first_bit_below(digits, after);
+    if !is_half && !is_more {
+        *is_negative = x.is_negative;
+        return Ok(Equal);
+    }
+    c.flags.inexact = true;
+    let grows = c.rounding.grows(x.is_negative).unwrap_or_else(|| {
+        let is_odd = whole.first().is_some_and(|digit| digit & 1 == 1);
+        is_half && (is_more || is_odd)
+    });
+    if grows && plimsoll_digits::add_one(whole) {
+        crate::float::reserve(whole, 1)?;
+        whole.push(1);
+    }
+    *is_negative = x.is_negative && !whole.is_empty();
+    Ok(direction(grows, x.is_negative))
+}
+
+/// `digits / 2^bits` without what comes after the point, into an empty list.
+fn move_down(out: &mut Vec<u64>, digits: &[u64], bits: u64) -> Result<()> {
+    let skip = usize::try_from(bits / 64).unwrap_or(usize::MAX);
+    let Some(digits @ [.., top]) = digits.get(skip..) else { return Ok(()) };
+    crate::float::reserve(out, digits.len())?;
+    let shift = (bits % 64) as u32;
+    out.extend(digits.windows(2).map(|pair| shift_down(pair[1], pair[0], shift)));
+    out.push(top >> shift);
+    plimsoll_digits::trim_list(out);
+    Ok(())
+}
+
+/// `digits * 2^bits`, into an empty list.
+fn move_up(out: &mut Vec<u64>, digits: &[u64], bits: u64) -> Result<()> {
+    let zeros = usize::try_from(bits / 64).unwrap_or(usize::MAX);
+    crate::float::reserve(out, zeros.saturating_add(digits.len() + 1))?;
+    out.resize(zeros + digits.len(), 0);
+    let top = plimsoll_digits::shift_left(&mut out[zeros..], digits, (bits % 64) as u32);
+    out.push(top);
+    plimsoll_digits::trim_list(out);
+    Ok(())
+}
+
+/// The highest one of the lowest `count` bits, and whether any other of them is set. `count` is not 0.
+fn first_bit_below(digits: &[u64], count: u64) -> (bool, bool) {
+    let place = usize::try_from((count - 1) / 64).unwrap_or(usize::MAX);
+    let digit = digits.get(place).copied().unwrap_or(0);
+    let bit = 1 << ((count - 1) % 64);
+    let below = &digits[..place.min(digits.len())];
+    let is_more = digit & (bit - 1) != 0 || below.iter().rev().any(|&digit| digit != 0);
+    (digit & bit != 0, is_more)
 }
 
 /// The whole number `m` and the exponent for which `x` is exactly `m * 2^exponent`, where `m` has as many
@@ -308,66 +367,73 @@ pub fn from_fraction_to(
     below: &[u64],
     c: &mut Context,
 ) -> Result<Ordering> {
-    let (a, b) = (Float::from_digits(is_negative, above, 0)?, Float::from_digits(false, below, 0)?);
-    if a.is_zero() && b.is_regular() {
-        return Ok(c.zero(out, false, Equal));
-    }
-    if a.is_zero() || b.is_zero() {
+    let (above, below) = (plimsoll_digits::trim(above), plimsoll_digits::trim(below));
+    match (above.is_empty(), below.is_empty()) {
+        (false, false) => crate::divide::divide_whole(out, above, below, is_negative, c),
+        (true, false) => Ok(c.zero(out, false, Equal)),
         // MPFR takes a fraction with zero below the line for an infinity, and raises no flag for it.
-        return Ok(if a.is_zero() { c.not_a_number(out) } else { c.infinite(out, is_negative) });
+        (false, true) => Ok(c.infinite(out, is_negative)),
+        (true, true) => Ok(c.not_a_number(out)),
     }
-    divide_parts(out, a.part(), b.part(), c)
 }
 
-/// The fraction that is exactly `x`, in lowest terms: its sign, and the digits above and below the line.
-/// NaN and infinities are refused, and raise the range flag.
+/// The parts of a fraction: whether it is negative, and the digits above and below the line.
+pub type Ratio = (bool, Vec<u64>, Vec<u64>);
+
+/// The fraction that is exactly `x`, in lowest terms. NaN and infinities are refused, and raise the range
+/// flag.
 ///
 /// ```
 /// use plimsoll_number::{Context, Float, to_fraction};
 /// let mut c = Context::new(53).unwrap();
 /// assert_eq!(to_fraction(&Float::from(-2.5), &mut c).unwrap(), (true, vec![5], vec![2]));
 /// ```
-pub fn to_fraction(x: &Float, c: &mut Context) -> Result<(bool, Vec<u64>, Vec<u64>)> {
+pub fn to_fraction(x: &Float, c: &mut Context) -> Result<Ratio> {
+    let mut out = Ratio::default();
+    to_fraction_to(&mut out, x, c)?;
+    Ok(out)
+}
+
+/// The same, written into a fraction that exists already. After an error it is 0/1.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, to_fraction_to};
+/// let mut c = Context::new(53).unwrap();
+/// let mut out = (false, vec![], vec![]);
+/// to_fraction_to(&mut out, &Float::from(0.75), &mut c).unwrap();
+/// assert_eq!(out, (false, vec![3], vec![4]));
+/// ```
+pub fn to_fraction_to(out: &mut Ratio, x: &Float, c: &mut Context) -> Result<()> {
+    let (is_negative, above, below) = out;
+    *is_negative = false;
+    above.clear();
+    below.clear();
+    below.push(1);
     if !x.is_finite() {
         c.flags.range = true;
         return Err(Error::invalid("NaN and infinities are no fractions"));
     }
     if x.is_zero() {
-        return Ok((false, Vec::new(), vec![1]));
+        return Ok(());
     }
-    let bits = x.min_precision();
-    // x is an odd whole number of that many bits, times 2^exponent.
-    let exponent = x.exponent - bits as i64;
-    let count = digits_for(bits);
-    let mut odd = x.digits()[x.digits().len() - count..].to_vec();
-    plimsoll_digits::shift_right(&mut odd, crate::round::unused_bits(bits));
-    let power = exponent.unsigned_abs();
-    if exponent <= 0 {
-        return Ok((x.is_negative, odd, power_of_two(power)?));
+    let Part { exponent, digits, .. } = x.part();
+    let after = 64 * digits.len() as i64 - exponent;
+    // The zeros at the end of the digits. What is above them is odd.
+    let zeros = 64 * digits.len() as u64 - x.min_precision();
+    if after <= zeros as i64 {
+        // It is a whole number.
+        if after < 0 {
+            move_up(above, digits, after.unsigned_abs())?;
+        } else {
+            move_down(above, digits, after.unsigned_abs())?;
+        }
+    } else {
+        move_down(above, digits, zeros)?;
+        below.clear();
+        move_up(below, &[1], after.unsigned_abs() - zeros)?;
     }
-    let mut above = zeros((power / 64) as usize, count + 1)?;
-    let top = {
-        let place = above.len();
-        above.resize(place + count, 0);
-        plimsoll_digits::shift_left(&mut above[place..], &odd, (power % 64) as u32)
-    };
-    above.push(top);
-    plimsoll_digits::trim_list(&mut above);
-    Ok((x.is_negative, above, vec![1]))
-}
-
-/// So many zeros, and room for more.
-fn zeros(count: usize, more: usize) -> Result<Vec<u64>> {
-    let mut list = Vec::new();
-    crate::float::reserve(&mut list, count.saturating_add(more))?;
-    list.resize(count, 0);
-    Ok(list)
-}
-
-fn power_of_two(exponent: u64) -> Result<Vec<u64>> {
-    let mut list = zeros((exponent / 64) as usize, 1)?;
-    list.push(1 << (exponent % 64));
-    Ok(list)
+    *is_negative = x.is_negative;
+    Ok(())
 }
 
 macro_rules! to_small {
@@ -451,11 +517,53 @@ impl From<f64> for Float {
     /// ```
     #[inline]
     fn from(x: f64) -> Float {
-        let bits = x.to_bits();
-        let fraction = bits & ((1 << 52) - 1);
-        let exponent = (bits >> 52 & 0x7ff) as i64;
-        from_ieee(x.is_sign_negative(), exponent, fraction, &Format { bits: 53, max: 1024 })
+        exactly(53, x.is_sign_negative(), parts_of_double(x))
     }
+}
+
+/// A double, rounded to the precision of the context, and the direction.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, from_f64};
+/// let mut c = Context::new(2).unwrap();
+/// let (x, direction) = from_f64(5.0, &mut c).unwrap();
+/// assert_eq!(x, Float::from(4));
+/// assert!(direction.is_lt());
+/// ```
+pub fn from_f64(x: f64, c: &mut Context) -> Result<(Float, Ordering)> {
+    let mut out = Float::default();
+    let direction = from_f64_to(&mut out, x, c)?;
+    Ok((out, direction))
+}
+
+/// The same, written into a number that exists already.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, from_f64_to};
+/// let mut c = Context::new(100).unwrap();
+/// let mut out = Float::default();
+/// from_f64_to(&mut out, -0.1, &mut c).unwrap();
+/// assert_eq!((out.precision(), out), (100, Float::from(-0.1)));
+/// ```
+pub fn from_f64_to(out: &mut Float, x: f64, c: &mut Context) -> Result<Ordering> {
+    let is_negative = x.is_sign_negative();
+    let (exponent, digit) = match parts_of_double(x) {
+        Ok(parts) => parts,
+        Err(kind) => {
+            return with_sign_to(out, &Float::special(kind, is_negative, 53), is_negative, c);
+        }
+    };
+    // The other way refuses a precision of 0.
+    if (1..=64).contains(&c.precision) {
+        let x = Long { is_negative, exponent, digits: [digit], next: 0, is_more: false };
+        return c.finish_short(out, x);
+    }
+    if let Some((top, low)) = out.prepare(c.precision)?.split_last_mut() {
+        *top = digit;
+        low.fill(0);
+    }
+    (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);
+    c.check_range(out, Equal)
 }
 
 impl From<f32> for Float {
@@ -468,28 +576,53 @@ impl From<f32> for Float {
     fn from(x: f32) -> Float {
         let bits = u64::from(x.to_bits());
         let (fraction, exponent) = (bits & ((1 << 23) - 1), (bits >> 23 & 0xff) as i64);
-        from_ieee(x.is_sign_negative(), exponent, fraction, &Format { bits: 24, max: 128 })
+        let parts = parts_of_ieee(exponent, fraction, &Format { bits: 24, max: 128 });
+        exactly(24, x.is_sign_negative(), parts)
     }
 }
 
 #[inline(always)]
-fn from_ieee(is_negative: bool, exponent: i64, fraction: u64, format: &Format) -> Float {
-    let precision = format.bits as u64;
-    let special = |kind| Float::special(kind, is_negative, precision);
+fn parts_of_double(x: f64) -> std::result::Result<(i64, u64), Kind> {
+    let bits = x.to_bits();
+    let (fraction, exponent) = (bits & ((1 << 52) - 1), (bits >> 52 & 0x7ff) as i64);
+    parts_of_ieee(exponent, fraction, &Format { bits: 53, max: 1024 })
+}
+
+/// A number of up to 64 bits from what [`parts_of_ieee`] gives.
+#[inline(always)]
+fn exactly(
+    precision: u64,
+    is_negative: bool,
+    parts: std::result::Result<(i64, u64), Kind>,
+) -> Float {
+    let (exponent, digit) = match parts {
+        Ok(parts) => parts,
+        Err(kind) => return Float::special(kind, is_negative, precision),
+    };
+    let digits = crate::float::Digits::Here(1, [digit, 0, 0, 0]);
+    Float { digits, exponent, precision, kind: Kind::Regular, is_negative }
+}
+
+/// The exponent and the digit of a number that is stored as IEEE 754 says, or what kind of number it is if
+/// it has none.
+#[inline(always)]
+fn parts_of_ieee(
+    exponent: i64,
+    fraction: u64,
+    format: &Format,
+) -> std::result::Result<(i64, u64), Kind> {
     // The exponent of numbers without a leading one is 1, too.
     let (first, exponent) = match exponent {
-        0 if fraction == 0 => return special(Kind::Zero),
+        0 if fraction == 0 => return Err(Kind::Zero),
         0 => (0, 1),
-        _ if exponent == 2 * format.max - 1 && fraction == 0 => return special(Kind::Infinite),
-        _ if exponent == 2 * format.max - 1 => return special(Kind::Nan),
+        _ if exponent == 2 * format.max - 1 && fraction == 0 => return Err(Kind::Infinite),
+        _ if exponent == 2 * format.max - 1 => return Err(Kind::Nan),
         _ => (1 << (format.bits - 1), exponent),
     };
     let digit = first | fraction;
     let shift = digit.leading_zeros();
-    let mut out = special(Kind::Regular);
-    out.digits = crate::float::Digits::Here(1, [digit << shift, 0, 0, 0]);
-    out.exponent = exponent - format.max + 2 - (i64::from(shift) - (64 - format.bits));
-    out
+    let exponent = exponent - format.max + 2 - (i64::from(shift) - (64 - format.bits));
+    Ok((exponent, digit << shift))
 }
 
 impl Float {

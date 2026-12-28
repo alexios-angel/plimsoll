@@ -3,6 +3,7 @@
 use crate::context::{Context, Round};
 use crate::float::{Float, Kind, Part};
 use crate::round::{Raw, direction};
+use crate::short::Long;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 
@@ -87,6 +88,12 @@ fn round_at(
         // The first bit that is cut off decides.
         let is_set = bit_after(digits, kept);
         c.rounding = if is_set { Round::Away } else { Round::Zero };
+    }
+    if let &[digit] = digits
+        && (1..=64).contains(&c.precision)
+    {
+        let x = Long { is_negative, exponent, digits: [digit], next: 0, is_more: false };
+        return c.finish_short_at(out, x, crate::round::unused_bits(kept));
     }
     c.finish_at(out, Raw { is_negative, exponent, digits, is_more: false }, kept)
 }

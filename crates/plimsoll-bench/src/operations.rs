@@ -235,7 +235,7 @@ operations! {
         subnormalize WithInteger, |q, c| rounded(subnormalize(&q.floats[0], (q.integers[0] % 2).cmp(&0), c));
     }
     "doubles" {
-        set_d Double, |q, c| rounded(round(&given_double(q), c));
+        set_d Double, |q, c| rounded(from_f64(f64::from_bits(q.integers[0] as u64), c));
         set_flt Double, |q, c| rounded(round(&Float::from(f64::from_bits(q.integers[0] as u64) as f32), c));
         get_d Floats(1), |q, c| integer(double_bits(q.floats[0].to_f64(c.rounding)));
         get_flt Floats(1), |q, c| integer(double_bits(f64::from(q.floats[0].to_f32(c.rounding))));

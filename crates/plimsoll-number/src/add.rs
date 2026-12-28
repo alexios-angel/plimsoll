@@ -166,9 +166,10 @@ pub fn exact_sub(y: &Float, x: &Float, c: &mut Context) -> Result<(Float, Orderi
 
 impl Context {
     /// Rounds a number that is known exactly.
+    #[inline(always)]
     pub(crate) fn round_part(&mut self, out: &mut Float, a: Part<'_>) -> Result<Ordering> {
         let Part { is_negative, exponent, digits } = a;
-        self.finish(out, Raw { is_negative, exponent, digits, is_more: false })
+        round_digits(out, digits, exponent, is_negative, self)
     }
 
     /// Rounds a number whose size is a tiny bit larger or smaller. "Tiny" means less than the last bit of
@@ -197,6 +198,22 @@ impl Context {
         self.give_back(work);
         direction
     }
+}
+
+/// Rounds ±0.digits * 2^exponent. The arguments are single words, which stay in registers.
+#[inline]
+fn round_digits(
+    out: &mut Float,
+    digits: &[u64],
+    exponent: i64,
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    with_count!(
+        longer c,
+        short::round(out, digits, exponent, is_negative, c),
+        c.finish(out, Raw { is_negative, exponent, digits, is_more: false })
+    )
 }
 
 /// The sum of two regular numbers that have as many digits as the result, without a list for the work. Gives
@@ -302,7 +319,8 @@ pub(crate) fn add_parts(
         Ok(c.zero(out, c.sign_of_zero(), Equal))
     } else {
         // The digit at the top has the exponent that is 64 higher.
-        let raw = Raw { is_negative, exponent: a.exponent + 64, digits: &work, is_more: false };
+        let exponent = a.exponent + 64;
+        let raw = Raw { is_negative, exponent, digits: &work, is_more: false };
         c.finish(out, raw)
     };
     c.give_back(work);
@@ -361,16 +379,23 @@ impl Context {
 
 /// Compares the sizes of two regular numbers.
 pub(crate) fn compare_sizes(a: Part<'_>, b: Part<'_>) -> Ordering {
-    let digits = || {
-        // The longer one is larger if the other one ends before they differ and more than zeros follow.
-        let common = a.digits.len().min(b.digits.len());
-        let (a_low, a_high) = a.digits.split_at(a.digits.len() - common);
-        let (b_low, b_high) = b.digits.split_at(b.digits.len() - common);
-        let is_over = |low: &[u64]| low.iter().any(|&digit| digit != 0);
-        a_high.iter().rev().cmp(b_high.iter().rev()).then(is_over(a_low).cmp(&is_over(b_low)))
-    };
-    debug_assert!(Less < Equal);
-    a.exponent.cmp(&b.exponent).then_with(digits)
+    a.exponent.cmp(&b.exponent).then_with(|| compare_digits(a.digits, b.digits))
+}
+
+/// Compares two numbers below one that start with their highest digit.
+#[inline]
+pub(crate) fn compare_digits(a: &[u64], b: &[u64]) -> Ordering {
+    let common = a.len().min(b.len());
+    let (a_low, a_high) = a.split_at(a.len() - common);
+    let (b_low, b_high) = b.split_at(b.len() - common);
+    for (a, b) in a_high.iter().rev().zip(b_high.iter().rev()) {
+        if a != b {
+            return a.cmp(b);
+        }
+    }
+    // The longer one is larger if more than zeros follow.
+    let is_over = |low: &[u64]| low.iter().any(|&digit| digit != 0);
+    is_over(a_low).cmp(&is_over(b_low))
 }
 
 #[cfg(test)]

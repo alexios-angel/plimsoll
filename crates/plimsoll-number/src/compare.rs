@@ -1,6 +1,6 @@
 //! Comparisons.
 
-use crate::add::{compare_sizes, sub_to};
+use crate::add::{compare_digits, compare_sizes, sub_to};
 use crate::context::Context;
 use crate::float::{Float, Kind};
 use plimsoll_base::Result;
@@ -10,12 +10,13 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 ///
 /// The operators `<`, `==` and so on do the same.
 impl PartialOrd for Float {
+    #[inline]
     fn partial_cmp(&self, other: &Float) -> Option<Ordering> {
-        if self.kind == Kind::Regular
-            && other.kind == Kind::Regular
-            && self.is_negative == other.is_negative
-        {
-            let order = compare_sizes(self.part(), other.part());
+        let is_alike = (self.kind == other.kind) & (self.is_negative == other.is_negative);
+        if is_alike && self.kind == Kind::Regular {
+            // The digits are only looked for when the exponents don't decide it already.
+            let digits = || compare_digits(self.digits.get(), other.digits.get());
+            let order = self.exponent.cmp(&other.exponent).then_with(digits);
             return Some(if self.is_negative { order.reverse() } else { order });
         }
         if self.is_nan() || other.is_nan() { None } else { Some(self.rank().cmp(&other.rank())) }
@@ -48,6 +49,7 @@ impl Float {
 /// assert!(compare(&Float::from(1), &Float::from(2), &mut c).is_lt());
 /// assert!(compare(&Float::nan(), &Float::from(2), &mut c).is_eq() && c.flags.range);
 /// ```
+#[inline]
 pub fn compare(a: &Float, b: &Float, c: &mut Context) -> Ordering {
     a.partial_cmp(b).unwrap_or_else(|| {
         c.flags.range = true;
