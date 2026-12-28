@@ -248,7 +248,12 @@ pub(crate) fn round<const N: usize>(
     if N > INLINE
         && let Some(to) = out.prepare(c.precision, &c.limits)?.first_chunk_mut::<N>()
     {
-        move_up(to, top, below, shift);
+        // Digits of another number are in their place already.
+        if shift == 0 {
+            *to = *top;
+        } else {
+            move_up(to, top, below, shift);
+        }
         (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);
         return c.finish_here(out, Below { next, is_more });
     }
