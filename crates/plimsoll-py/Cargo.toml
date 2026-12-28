@@ -25,6 +25,7 @@ plimsoll-number.workspace = true
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

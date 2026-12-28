@@ -12,7 +12,7 @@ use pyo3::types::{PyBytes, PyComplex, PyFloat, PyInt, PyString};
 use std::borrow::Cow;
 
 /// What a number of Python is exactly.
-pub enum Exact<'a> {
+pub(crate) enum Exact<'a> {
     Float(Cow<'a, Float>),
     /// One that no finite number of bits can hold, such as 1/3.
     Fraction(Fraction),
@@ -24,7 +24,7 @@ fn made<'a>(x: Float) -> PyResult<Option<Exact<'a>>> {
 
 /// Reads one of our own numbers, an `int`, a `float`, or whatever can tell which fraction it is, such as a `Fraction`, a
 /// `Decimal` and the numbers of NumPy. Everything else is nothing, and so are arrays.
-pub fn read<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Exact<'a>>> {
+pub(crate) fn read<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Exact<'a>>> {
     if let Ok(number) = object.cast::<Number>() {
         Ok(Some(Exact::Float(Cow::Borrowed(&number.get().value))))
     } else if let Ok(x) = object.cast::<PyFloat>() {
@@ -101,12 +101,12 @@ fn read_ratio<'a>(ratio: &Bound<'_, PyAny>) -> PyResult<Exact<'a>> {
 }
 
 /// Whether this is an array, whose entries NumPy has to go through one by one.
-pub fn is_array(object: &Bound<'_, PyAny>) -> PyResult<bool> {
+pub(crate) fn is_array(object: &Bound<'_, PyAny>) -> PyResult<bool> {
     object.getattr_opt("ndim")?.map_or(Ok(false), |dimensions| dimensions.ne(0))
 }
 
 /// The same for a function that needs a binary number. A fraction such as 1/3 is an error.
-pub fn read_float<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Cow<'a, Float>>> {
+pub(crate) fn read_float<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Cow<'a, Float>>> {
     match read(object)? {
         Some(Exact::Float(x)) => Ok(Some(x)),
         Some(Exact::Fraction(_)) => Err(PyTypeError::new_err(format!(
@@ -117,13 +117,13 @@ pub fn read_float<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Option<Cow<'a, F
 }
 
 /// The same for a function that takes no arrays.
-pub fn read_one<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, Float>> {
+pub(crate) fn read_one<'a>(object: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, Float>> {
     read_float(object)?.ok_or_else(|| no_number(object))
 }
 
 /// The error for something that is no number.
 #[cold]
-pub fn no_number(object: &Bound<'_, PyAny>) -> PyErr {
+pub(crate) fn no_number(object: &Bound<'_, PyAny>) -> PyErr {
     if object.is_instance_of::<PyComplex>() {
         return Unsupported::new_err("not supported yet: complex numbers");
     }

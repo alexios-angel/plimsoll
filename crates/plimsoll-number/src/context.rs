@@ -94,6 +94,15 @@ impl ExponentRange {
     pub const WIDEST: ExponentRange = ExponentRange { min: -EXPONENT_LIMIT, max: EXPONENT_LIMIT };
 
     /// Both ends may be up to 2^62 - 1 in size.
+    ///
+    /// ```
+    /// use plimsoll_number::{Context, ExponentRange, Float, mul};
+    /// let mut c = Context::new(53)?;
+    /// c.exponents = ExponentRange::new(-1073, 1024)?; // that of a double
+    /// let large = Float::from(1e200);
+    /// assert!(mul(&large, &large, &mut c)?.0.is_infinite());
+    /// # plimsoll_number::Result::Ok(())
+    /// ```
     pub fn new(min: i64, max: i64) -> Result<ExponentRange> {
         if min > max || min < -EXPONENT_LIMIT || max > EXPONENT_LIMIT {
             return Err(Error::invalid(format!("exponents can't range from {min} to {max}")));
@@ -102,6 +111,10 @@ impl ExponentRange {
     }
 
     /// The smallest exponent.
+    ///
+    /// ```
+    /// assert_eq!(plimsoll_number::ExponentRange::default().min(), 1 - (1 << 30));
+    /// ```
     #[must_use]
     #[inline(always)]
     pub fn min(self) -> i64 {
@@ -109,6 +122,10 @@ impl ExponentRange {
     }
 
     /// The largest exponent.
+    ///
+    /// ```
+    /// assert_eq!(plimsoll_number::ExponentRange::default().max(), (1 << 30) - 1);
+    /// ```
     #[must_use]
     #[inline(always)]
     pub fn max(self) -> i64 {

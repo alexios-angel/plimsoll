@@ -29,26 +29,26 @@ pub struct Context {
     flags: AtomicU8,
 }
 
-pub type Answer<'py> = PyResult<Bound<'py, PyAny>>;
+pub(crate) type Answer<'py> = PyResult<Bound<'py, PyAny>>;
 
 /// The same, or nothing if something that was given is no number.
-pub type Found<'py> = PyResult<Option<Bound<'py, PyAny>>>;
+pub(crate) type Found<'py> = PyResult<Option<Bound<'py, PyAny>>>;
 
 /// Writes what the library makes of numbers that are known exactly, and gives the direction.
-pub type Function<const N: usize> =
+pub(crate) type Function<const N: usize> =
     dyn Fn(&mut Float, [&Float; N], &mut number::Context) -> Result<Ordering> + Sync;
 
 /// Work with longer numbers than this lets other threads of Python run. For shorter ones, that takes longer than the
 /// work.
-pub const LONG: u64 = 1 << 15;
+pub(crate) const LONG: u64 = 1 << 15;
 
-pub fn is_long(x: &Float) -> bool {
+pub(crate) fn is_long(x: &Float) -> bool {
     x.precision() > LONG
 }
 
 /// Puts a result where it belongs.
 #[inline(always)]
-pub fn keep(out: &mut Float, result: Result<(Float, Ordering)>) -> Result<Ordering> {
+pub(crate) fn keep(out: &mut Float, result: Result<(Float, Ordering)>) -> Result<Ordering> {
     let (value, direction) = result?;
     *out = value;
     Ok(direction)
@@ -121,7 +121,7 @@ impl Context {
 }
 
 /// Calls a function for numbers, or for each entry of arrays. The results belong to the context.
-pub fn call<'py, const N: usize>(
+pub(crate) fn call<'py, const N: usize>(
     context: &Bound<'py, Context>,
     arguments: [&Bound<'py, PyAny>; N],
     options: Option<&Bound<'py, PyDict>>,

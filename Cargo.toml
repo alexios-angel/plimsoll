@@ -24,6 +24,7 @@ pyo3 = { version = "0.30.1", features = ["abi3-py311", "multiple-pymethods"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

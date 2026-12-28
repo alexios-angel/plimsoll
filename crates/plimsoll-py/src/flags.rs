@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 /// What happened in a context, up to the moment when it was asked for.
 #[pyclass(frozen, eq, get_all, module = "plimsoll")]
 #[derive(PartialEq)]
-pub struct Flags {
+pub(crate) struct Flags {
     /// A result was too small for the exponent range.
     underflow: bool,
     /// A result was too large for the exponent range.
@@ -24,20 +24,20 @@ pub struct Flags {
 const NAMES: [&str; 6] = ["underflow", "overflow", "divide_by_zero", "nan", "inexact", "range"];
 
 /// One bit for each flag, in the order of their names.
-pub fn bits(flags: number::Flags) -> u8 {
+pub(crate) fn bits(flags: number::Flags) -> u8 {
     let number::Flags { underflow, overflow, divide_by_zero, nan, inexact, range } = flags;
     let all = [underflow, overflow, divide_by_zero, nan, inexact, range];
     all.iter().rev().fold(0, |bits, &flag| bits << 1 | u8::from(flag))
 }
 
 impl Flags {
-    pub fn from_bits(bits: u8) -> Flags {
+    pub(crate) fn from_bits(bits: u8) -> Flags {
         let [underflow, overflow, divide_by_zero, nan, inexact, range] =
             [0, 1, 2, 3, 4, 5].map(|place| bits >> place & 1 == 1);
         Flags { underflow, overflow, divide_by_zero, nan, inexact, range }
     }
 
-    pub fn to_bits(&self) -> u8 {
+    pub(crate) fn to_bits(&self) -> u8 {
         let Flags { underflow, overflow, divide_by_zero, nan, inexact, range } = *self;
         bits(number::Flags { underflow, overflow, divide_by_zero, nan, inexact, range })
     }

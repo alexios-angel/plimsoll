@@ -108,7 +108,7 @@ pub(crate) struct Divisor {
 
 impl Divisor {
     /// Prepares a divisor without zeros at the top.
-    pub fn new(divisor: &[u64], limits: &Limits) -> Result<Divisor> {
+    pub(crate) fn new(divisor: &[u64], limits: &Limits) -> Result<Divisor> {
         let shift = divisor[divisor.len() - 1].leading_zeros();
         let mut digits = limits.zeros(divisor.len())?;
         shift_left(&mut digits, divisor, shift);
@@ -118,7 +118,7 @@ impl Divisor {
 
     /// Divides `a`. `rest` needs one digit more than `a`, and has the remainder in its lowest digits
     /// afterwards. `quotient` has as many digits as `rest` has more than the divisor.
-    pub fn divide(
+    pub(crate) fn divide(
         &self,
         quotient: &mut [u64],
         rest: &mut [u64],
@@ -152,6 +152,15 @@ impl Divisor {
 ///
 /// `rest` needs one digit more than `a`, and has the remainder in its lowest digits afterwards. `quotient`
 /// has as many digits as `rest` has more than the divisor.
+///
+/// ```
+/// // 100 = 14 * 7 + 2
+/// let (mut quotient, mut rest) = ([0], [0; 2]);
+/// let limits = plimsoll_base::Limits::none();
+/// plimsoll_digits::divide(&mut quotient, &mut rest, &[100], &[7], &limits)?;
+/// assert_eq!((quotient, rest), ([14], [2, 0]));
+/// # plimsoll_base::Result::Ok(())
+/// ```
 pub fn divide(
     quotient: &mut [u64],
     rest: &mut [u64],

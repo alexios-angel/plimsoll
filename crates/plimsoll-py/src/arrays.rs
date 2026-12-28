@@ -16,7 +16,7 @@ const BETWEEN_LOOKS: usize = 1 << 10;
 
 /// Calls the function for each entry. NumPy brings all arguments to the same shape first, by its own rules. It is an
 /// error if something is neither a number nor an array.
-pub fn map<'py, const N: usize>(
+pub(crate) fn map<'py, const N: usize>(
     arguments: [&Bound<'py, PyAny>; N],
     function: &dyn Fn([&Bound<'py, PyAny>; N]) -> Found<'py>,
 ) -> Answer<'py> {
@@ -63,7 +63,7 @@ fn array<'py>(
 }
 
 /// The entries of an array of doubles, or of shorter numbers with a point.
-pub fn read_doubles(array: &Bound<'_, PyAny>) -> PyResult<Option<Vec<f64>>> {
+pub(crate) fn read_doubles(array: &Bound<'_, PyAny>) -> PyResult<Option<Vec<f64>>> {
     let Some(kind) = array.getattr_opt("dtype")? else { return Ok(None) };
     let size: usize = kind.getattr("itemsize")?.extract()?;
     if !kind.getattr("kind")?.eq("f")? || size > 8 {
@@ -74,7 +74,7 @@ pub fn read_doubles(array: &Bound<'_, PyAny>) -> PyResult<Option<Vec<f64>>> {
 }
 
 /// The numbers in an array of doubles, rounded. This is much faster than going through Python's `float`.
-pub fn round_doubles<'py>(
+pub(crate) fn round_doubles<'py>(
     context: &Bound<'py, Context>,
     doubles: &Bound<'py, PyAny>,
     options: Option<&Options>,
@@ -88,7 +88,7 @@ pub fn round_doubles<'py>(
 }
 
 /// The entries of a list, an array or anything else that one can go through.
-pub fn read_list(list: &Bound<'_, PyAny>) -> PyResult<Vec<Float>> {
+pub(crate) fn read_list(list: &Bound<'_, PyAny>) -> PyResult<Vec<Float>> {
     if let Some(doubles) = read_doubles(list)? {
         return Ok(doubles.into_iter().map(Float::from).collect());
     }

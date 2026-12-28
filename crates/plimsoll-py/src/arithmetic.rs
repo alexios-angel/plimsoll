@@ -11,7 +11,7 @@ use pyo3::types::{PyDict, PyTuple};
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy)]
-pub enum Operation {
+pub(crate) enum Operation {
     Add,
     Subtract,
     Multiply,
@@ -21,7 +21,7 @@ use Operation::{Add, Divide, Multiply, Subtract};
 
 impl Operation {
     #[inline(always)]
-    pub fn of_floats(
+    pub(crate) fn of_floats(
         self,
         out: &mut Float,
         x: &Float,
@@ -47,7 +47,7 @@ impl Operation {
 }
 
 /// `x + y` and so on for all that [`read`] can read, and for arrays of that.
-pub fn arithmetic<'py>(
+pub(crate) fn arithmetic<'py>(
     context: &Bound<'py, Context>,
     operation: Operation,
     pair: [&Bound<'py, PyAny>; 2],
@@ -62,7 +62,7 @@ pub fn arithmetic<'py>(
 }
 
 /// The same for two numbers.
-pub fn of_pair<'py>(
+pub(crate) fn of_pair<'py>(
     context: &Bound<'py, Context>,
     operation: Operation,
     [x, y]: [&Bound<'py, PyAny>; 2],

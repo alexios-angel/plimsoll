@@ -125,6 +125,19 @@ def test_every_file_with_code_has_a_planted_mistake():
     assert with_code <= {place["file"] for place in listed}
 
 
+# A public function, with its documentation and attributes.
+PUBLIC = re.compile(r"((?:^ *(?:///|#\[).*\n)*)^ *pub (?:const )?fn ([$\w]+)", re.MULTILINE)
+
+
+def test_every_public_function_has_an_example():
+    """They run as tests. The lint `unreachable_pub` makes sure that `pub` really means public."""
+    for name in ("base", "digits", "number"):
+        files = ROOT.glob(f"crates/plimsoll-{name}/src/**/*.rs")
+        functions = PUBLIC.findall("\n".join(path.read_text() for path in files))
+        assert functions
+        assert [function for above, function in functions if "```" not in above] == []
+
+
 # What a call may change is in its arguments. A table that never changes is no state.
 STATE = r"\bstatic\s+(mut\b|\w+\s*:[^=]*(Mutex|RwLock|Atomic|Cell|Lock|Lazy))|thread_local!"
 

@@ -86,6 +86,11 @@ const KEPT: usize = 1 << 24;
 
 impl Limits {
     /// No limits.
+    ///
+    /// ```
+    /// use plimsoll_base::Limits;
+    /// assert!(Limits::none().check().is_ok());
+    /// ```
     #[must_use]
     pub const fn none() -> Limits {
         Limits { deadline: None, memory: None, interrupt: None, kept: OnceLock::new() }
@@ -108,6 +113,13 @@ impl Limits {
 
     /// Stop when the lists and tables of a call, and what it gives back, would take more than this many bytes together.
     /// Lists of less than 32 KB don't count, because there are only a few at a time.
+    ///
+    /// ```
+    /// use plimsoll_base::{Error, Limits, Stop};
+    /// let limits = Limits::none().with_bytes(1_000_000);
+    /// assert!(limits.zeros(100_000).is_ok());
+    /// assert_eq!(limits.zeros(200_000).err(), Some(Error::Stopped(Stop::Memory)));
+    /// ```
     #[must_use]
     pub fn with_bytes(mut self, bytes: usize) -> Limits {
         self.memory = Some((bytes, Arc::new(AtomicUsize::new(0))));
@@ -116,6 +128,19 @@ impl Limits {
     }
 
     /// Ask this function now and then, and stop if the answer is yes. The work waits for it.
+    ///
+    /// ```
+    /// use plimsoll_base::{Error, Limits, Stop};
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicBool, Ordering};
+    ///
+    /// let is_cancelled = Arc::new(AtomicBool::new(false));
+    /// let asked = Arc::clone(&is_cancelled);
+    /// let limits = Limits::none().with_interrupt(Arc::new(move || asked.load(Ordering::Relaxed)));
+    /// assert_eq!(limits.check(), Ok(()));
+    /// is_cancelled.store(true, Ordering::Relaxed);
+    /// assert_eq!(limits.check(), Err(Error::Stopped(Stop::Interrupted)));
+    /// ```
     #[must_use]
     pub fn with_interrupt(mut self, interrupt: Interrupt) -> Limits {
         self.interrupt = Some(interrupt);
@@ -123,6 +148,13 @@ impl Limits {
     }
 
     /// Says whether to go on. This reads the clock, so ask about once in ten microseconds of work.
+    ///
+    /// ```
+    /// use plimsoll_base::{Error, Limits, Stop};
+    /// let limits = Limits::none().with_seconds(0.0)?;
+    /// assert_eq!(limits.check(), Err(Error::Stopped(Stop::Time)));
+    /// # plimsoll_base::Result::Ok(())
+    /// ```
     #[inline]
     pub fn check(&self) -> Result<()> {
         if self.deadline.is_none() && self.interrupt.is_none() { Ok(()) } else { self.look() }
@@ -139,6 +171,16 @@ impl Limits {
     }
 
     /// Asks for memory before a large table is made. It counts as taken until the answer is dropped.
+    ///
+    /// ```
+    /// use plimsoll_base::Limits;
+    /// let limits = Limits::none().with_bytes(100_000);
+    /// let room = limits.room(60_000)?;
+    /// assert!(limits.room(60_000).is_err());
+    /// drop(room);
+    /// assert!(limits.room(60_000).is_ok());
+    /// # plimsoll_base::Result::Ok(())
+    /// ```
     #[inline]
     pub fn room(&self, bytes: usize) -> Result<Room> {
         match &self.memory {
@@ -336,6 +378,13 @@ impl<T: Send> From<Vec<T>> for Memory<T> {
 
 impl<T: Send> Memory<T> {
     /// The list itself, if it is a short one. A long one goes back to where it came from.
+    ///
+    /// ```
+    /// use plimsoll_base::Limits;
+    /// assert_eq!(Limits::none().zeros(2)?.into_short(), Some(vec![0, 0]));
+    /// assert_eq!(Limits::none().zeros(100_000)?.into_short(), None);
+    /// # plimsoll_base::Result::Ok(())
+    /// ```
     #[inline]
     #[must_use]
     pub fn into_short(mut self) -> Option<Vec<T>> {

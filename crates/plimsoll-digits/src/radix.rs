@@ -68,6 +68,17 @@ pub struct Places {
 impl Places {
     /// Whether the places are those of the true fraction. Otherwise that may be so much larger that one more has to be
     /// added in the last place, as in 0.2999... for 0.3.
+    ///
+    /// ```
+    /// use plimsoll_digits::{fraction_digits, fraction_places};
+    /// // Whatever follows, a third starts with 0.3333.
+    /// let mut third = vec![u64::MAX / 3; fraction_digits(4, 10)];
+    /// let limits = plimsoll_base::Limits::none();
+    /// let found = fraction_places(&mut third, 1, 10, 4, &limits)?;
+    /// assert!(found.is_certain());
+    /// assert_eq!(found.places, [3; 4]);
+    /// # plimsoll_base::Result::Ok(())
+    /// ```
     #[must_use]
     pub fn is_certain(&self) -> bool {
         self.rest.checked_add(self.error).is_some()
@@ -267,6 +278,11 @@ pub fn add_one_place(places: &mut [u8], base: u8) -> bool {
 }
 
 /// How many digits a fraction needs for so many places to a base.
+///
+/// ```
+/// // A digit holds 19 decimal places. Two more digits take the errors.
+/// assert_eq!(plimsoll_digits::fraction_digits(38, 10), 4);
+/// ```
 #[must_use]
 pub fn fraction_digits(count: usize, base: u8) -> usize {
     count / Chunk::new(base).places + GUARD

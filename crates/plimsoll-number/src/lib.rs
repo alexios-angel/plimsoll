@@ -4,6 +4,33 @@
 //! Every operation takes a [`Context`] that says how to round. It gives the result and the direction in
 //! which it was rounded: `Less` if the result is below the true value, `Equal` if it is exact, and
 //! `Greater` if it is above.
+//!
+//! ```
+//! use plimsoll_number::{Context, Float, Round, div};
+//! use std::cmp::Ordering;
+//!
+//! let mut c = Context::new(53)?;
+//! let (one, three) = (Float::from(1), Float::from(3));
+//! let (third, direction) = div(&one, &three, &mut c)?;
+//! assert_eq!(third.to_string(), "0.3333333333333333");
+//! assert_eq!(direction, Ordering::Less);
+//!
+//! c.rounding = Round::Up;
+//! assert_eq!(div(&one, &three, &mut c)?.0.to_string(), "0.33333333333333337");
+//! assert!(c.flags.inexact);
+//! # plimsoll_number::Result::Ok(())
+//! ```
+//!
+//! # Errors
+//!
+//! A function returns an [`Error`] in three cases, and never panics:
+//!
+//! - an argument makes no sense, such as a precision of 0 or a text that is no number,
+//! - a feature is missing, and the error names it,
+//! - the call would exceed one of the [`Limits`] of its context, or was told to stop.
+//!
+//! NaN, infinities, overflow and underflow are results and not errors. The [`Flags`] of the context
+//! record them.
 #![forbid(unsafe_code)]
 
 mod add;

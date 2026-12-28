@@ -202,6 +202,12 @@ impl Float {
     }
 
     /// What it is.
+    ///
+    /// ```
+    /// use plimsoll_number::{Float, Kind};
+    /// assert_eq!(Float::from(1).kind(), Kind::Regular);
+    /// assert_eq!(Float::from(0).kind(), Kind::Zero);
+    /// ```
     #[must_use]
     #[inline(always)]
     pub fn kind(&self) -> Kind {
@@ -209,36 +215,64 @@ impl Float {
     }
 
     /// Whether it is not a number.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::from(f64::NAN).is_nan());
+    /// ```
     #[must_use]
     pub fn is_nan(&self) -> bool {
         self.kind == Kind::Nan
     }
 
     /// Whether it is plus or minus infinity.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::from(f64::NEG_INFINITY).is_infinite());
+    /// ```
     #[must_use]
     pub fn is_infinite(&self) -> bool {
         self.kind == Kind::Infinite
     }
 
     /// Whether it is plus or minus zero.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::from(-0.0).is_zero());
+    /// ```
     #[must_use]
     pub fn is_zero(&self) -> bool {
         self.kind == Kind::Zero
     }
 
     /// Whether it is neither NaN nor infinite.
+    ///
+    /// ```
+    /// use plimsoll_number::Float;
+    /// assert!(Float::from(0).is_finite());
+    /// assert!(!Float::from(f64::INFINITY).is_finite());
+    /// ```
     #[must_use]
     pub fn is_finite(&self) -> bool {
         matches!(self.kind, Kind::Zero | Kind::Regular)
     }
 
     /// Whether it is neither NaN nor infinite nor zero.
+    ///
+    /// ```
+    /// use plimsoll_number::Float;
+    /// assert!(Float::from(0.5).is_regular());
+    /// assert!(!Float::from(0).is_regular());
+    /// ```
     #[must_use]
     pub fn is_regular(&self) -> bool {
         self.kind == Kind::Regular
     }
 
     /// Whether its sign is a minus. Zeros and NaN have signs, too.
+    ///
+    /// ```
+    /// assert!(plimsoll_number::Float::from(-0.0).is_negative());
+    /// ```
     #[must_use]
     #[inline(always)]
     pub fn is_negative(&self) -> bool {
@@ -246,6 +280,13 @@ impl Float {
     }
 
     /// How many bits it has.
+    ///
+    /// ```
+    /// use plimsoll_number::{Context, Float, sqrt};
+    /// let (root, _) = sqrt(&Float::from(2), &mut Context::new(100)?)?;
+    /// assert_eq!(root.precision(), 100);
+    /// # plimsoll_number::Result::Ok(())
+    /// ```
     #[must_use]
     #[inline(always)]
     pub fn precision(&self) -> u64 {
@@ -253,6 +294,13 @@ impl Float {
     }
 
     /// The exponent of a regular number: 1 for 1, and 0 for 1/2.
+    ///
+    /// ```
+    /// use plimsoll_number::Float;
+    /// assert_eq!(Float::from(1).exponent(), Some(1));
+    /// assert_eq!(Float::from(0.5).exponent(), Some(0));
+    /// assert_eq!(Float::from(0).exponent(), None);
+    /// ```
     #[must_use]
     pub fn exponent(&self) -> Option<i64> {
         self.is_regular().then_some(self.exponent)
@@ -260,6 +308,10 @@ impl Float {
 
     /// The digits of a regular number, the lowest first. The highest bit is set. The list is empty for all
     /// others.
+    ///
+    /// ```
+    /// assert_eq!(plimsoll_number::Float::from(3).digits(), [0b11 << 62]);
+    /// ```
     #[must_use]
     pub fn digits(&self) -> &[u64] {
         if self.is_regular() { self.digits.get() } else { &[] }

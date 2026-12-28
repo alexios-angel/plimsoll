@@ -293,7 +293,7 @@ pub(crate) struct Factor<'a> {
 
 impl<'a> Factor<'a> {
     /// For results of up to `digits` digits. Neither this number nor another one may be longer than that.
-    pub fn new(number: &[u64], digits: usize, limits: &'a Limits) -> Result<Factor<'a>> {
+    pub(crate) fn new(number: &[u64], digits: usize, limits: &'a Limits) -> Result<Factor<'a>> {
         let shape = Shape::new(digits)?;
         let mut digits = limits.zeros(8 * shape.section)?;
         let mut values = limits.list(shape.fours)?;
@@ -325,7 +325,7 @@ impl<'a> Factor<'a> {
     }
 
     /// The product with `a`, which has room in `out`.
-    pub fn multiply(&mut self, out: &mut [u64], a: &[u64]) -> Result<()> {
+    pub(crate) fn multiply(&mut self, out: &mut [u64], a: &[u64]) -> Result<()> {
         let above = self.times(a)?;
         finish(&mut self.digits, above);
         out.copy_from_slice(&self.digits[..out.len()]);
@@ -333,7 +333,7 @@ impl<'a> Factor<'a> {
     }
 
     /// Subtracts the product with `a` from `x`. What is left must be from 0 to B^m - 1.
-    pub fn subtract_product(&mut self, x: &mut [u64], a: &[u64]) -> Result<()> {
+    pub(crate) fn subtract_product(&mut self, x: &mut [u64], a: &[u64]) -> Result<()> {
         let above = self.times(a)?;
         let used = x.len();
         let Some((low, high)) = x.split_at_mut_checked(self.digits.len()) else {

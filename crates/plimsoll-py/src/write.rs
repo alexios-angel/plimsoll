@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt};
 
 /// An `int` with this value.
-pub fn write_integer<'py>(
+pub(crate) fn write_integer<'py>(
     py: Python<'py>,
     (is_negative, digits): &Integer,
 ) -> PyResult<Bound<'py, PyAny>> {

@@ -8,6 +8,10 @@ use std::cmp::Ordering;
 const BLOCK: usize = 8;
 
 /// The digits without the zeros at the top.
+///
+/// ```
+/// assert_eq!(plimsoll_digits::trim(&[1, 2, 0, 0]), [1, 2]);
+/// ```
 #[inline]
 pub fn trim(x: &[u64]) -> &[u64] {
     let used = x.iter().rposition(|&digit| digit != 0).map_or(0, |last| last + 1);
@@ -15,11 +19,21 @@ pub fn trim(x: &[u64]) -> &[u64] {
 }
 
 /// Takes the zeros at the top away.
+///
+/// ```
+/// let mut x = vec![1, 2, 0, 0];
+/// plimsoll_digits::trim_list(&mut x);
+/// assert_eq!(x, [1, 2]);
+/// ```
 pub fn trim_list(x: &mut Vec<u64>) {
     x.truncate(trim(x).len());
 }
 
 /// Compares two numbers without zeros at the top.
+///
+/// ```
+/// assert!(plimsoll_digits::compare(&[0, 1], &[u64::MAX]).is_gt());
+/// ```
 #[inline]
 pub fn compare(a: &[u64], b: &[u64]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev()))
@@ -32,12 +46,22 @@ pub(crate) fn compare_same(a: &[u64], b: &[u64]) -> Ordering {
 }
 
 /// How many bits a number without zeros at the top has.
+///
+/// ```
+/// assert_eq!(plimsoll_digits::bits(&[0, 4]), 67);
+/// ```
 #[inline]
 pub fn bits(x: &[u64]) -> usize {
     x.last().map_or(0, |top| 64 * x.len() - top.leading_zeros() as usize)
 }
 
 /// `a + b`, for a `b` that is not longer than `a`. `out` is as long as `a`, and the carry comes back.
+///
+/// ```
+/// let mut sum = [0; 2];
+/// assert!(!plimsoll_digits::add(&mut sum, &[u64::MAX, 1], &[1]));
+/// assert_eq!(sum, [0, 2]);
+/// ```
 #[inline]
 pub fn add(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
     let (low, high) = out.split_at_mut(b.len());
@@ -49,6 +73,12 @@ pub fn add(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
 }
 
 /// `a - b`, for a `b` that is not longer than `a`. `out` is as long as `a`, and the borrow comes back.
+///
+/// ```
+/// let mut rest = [0; 2];
+/// assert!(!plimsoll_digits::subtract(&mut rest, &[0, 2], &[1]));
+/// assert_eq!(rest, [u64::MAX, 1]);
+/// ```
 #[inline]
 pub fn subtract(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
     let (low, high) = out.split_at_mut(b.len());
@@ -60,6 +90,12 @@ pub fn subtract(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
 }
 
 /// `sum += b`, for a `b` that is not longer than `sum`.
+///
+/// ```
+/// let mut sum = [u64::MAX; 2];
+/// assert!(plimsoll_digits::add_to(&mut sum, &[1]));
+/// assert_eq!(sum, [0, 0]);
+/// ```
 #[inline]
 pub fn add_to(sum: &mut [u64], b: &[u64]) -> bool {
     let (low, high) = sum.split_at_mut(b.len());
@@ -78,6 +114,12 @@ pub fn add_to(sum: &mut [u64], b: &[u64]) -> bool {
 }
 
 /// `rest -= b`, for a `b` that is not longer than `rest`.
+///
+/// ```
+/// let mut rest = [0, 1];
+/// assert!(!plimsoll_digits::subtract_from(&mut rest, &[1]));
+/// assert_eq!(rest, [u64::MAX, 0]);
+/// ```
 #[inline]
 pub fn subtract_from(rest: &mut [u64], b: &[u64]) -> bool {
     let (low, high) = rest.split_at_mut(b.len());
@@ -95,6 +137,12 @@ pub fn subtract_from(rest: &mut [u64], b: &[u64]) -> bool {
 }
 
 /// Adds one, and says whether there was no room for the carry.
+///
+/// ```
+/// let mut x = [u64::MAX, 4];
+/// assert!(!plimsoll_digits::add_one(&mut x));
+/// assert_eq!(x, [0, 5]);
+/// ```
 #[inline]
 pub fn add_one(x: &mut [u64]) -> bool {
     for digit in x {
@@ -107,6 +155,12 @@ pub fn add_one(x: &mut [u64]) -> bool {
 }
 
 /// Subtracts one, and says whether the number was zero.
+///
+/// ```
+/// let mut x = [0, 5];
+/// assert!(!plimsoll_digits::subtract_one(&mut x));
+/// assert_eq!(x, [u64::MAX, 4]);
+/// ```
 #[inline]
 pub fn subtract_one(x: &mut [u64]) -> bool {
     for digit in x {
@@ -120,7 +174,7 @@ pub fn subtract_one(x: &mut [u64]) -> bool {
 }
 
 /// `|a - b|` for lists of the same length, or a `b` that is shorter. Says whether `b` was larger.
-pub fn difference(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
+pub(crate) fn difference(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
     let is_less = trim(a).len() < trim(b).len() || compare(trim(a), trim(b)) == Ordering::Less;
     if is_less {
         let used = trim(b).len();
@@ -133,6 +187,12 @@ pub fn difference(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
 }
 
 /// `a * digit + carry`. The top digit comes back.
+///
+/// ```
+/// let mut product = [0];
+/// assert_eq!(plimsoll_digits::multiply_digit(&mut product, &[1 << 63], 6, 5), 3);
+/// assert_eq!(product, [5]);
+/// ```
 #[inline]
 pub fn multiply_digit(out: &mut [u64], a: &[u64], digit: u64, mut carry: u64) -> u64 {
     for (out, &a) in out.iter_mut().zip(a) {
@@ -152,6 +212,12 @@ pub(crate) fn multiply_in_place(x: &mut [u64], digit: u64) -> u64 {
 }
 
 /// `sum += a * digit` over the length of `a`. The top digit comes back.
+///
+/// ```
+/// let mut sum = [1, 1];
+/// assert_eq!(plimsoll_digits::add_multiple(&mut sum, &[2, 3], 10), 0);
+/// assert_eq!(sum, [21, 31]);
+/// ```
 #[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
 #[inline]
 pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
@@ -163,6 +229,12 @@ pub fn add_multiple(sum: &mut [u64], a: &[u64], digit: u64) -> u64 {
 }
 
 /// `rest -= a * digit` over the length of `a`. What has to be borrowed above comes back.
+///
+/// ```
+/// let mut rest = [21, 31];
+/// assert_eq!(plimsoll_digits::subtract_multiple(&mut rest, &[2, 3], 10), 0);
+/// assert_eq!(rest, [1, 1]);
+/// ```
 #[cfg_attr(not(test), allow(dead_code, reason = "some processors have a faster one"))]
 #[inline]
 pub fn subtract_multiple(rest: &mut [u64], a: &[u64], digit: u64) -> u64 {
@@ -207,6 +279,12 @@ pub(crate) fn add_rows(out: &mut [u64], a: &[u64], b: &[u64]) {
 }
 
 /// Moves a number up by less than 64 bits. The bits that don't fit come back.
+///
+/// ```
+/// let mut out = [0; 2];
+/// assert_eq!(plimsoll_digits::shift_left(&mut out, &[1 << 63, 1 << 62], 3), 2);
+/// assert_eq!(out, [0, 4]);
+/// ```
 #[inline]
 pub fn shift_left(out: &mut [u64], a: &[u64], shift: u32) -> u64 {
     if shift == 0 {
@@ -222,6 +300,12 @@ pub fn shift_left(out: &mut [u64], a: &[u64], shift: u32) -> u64 {
 }
 
 /// Moves a number down by less than 64 bits.
+///
+/// ```
+/// let mut x = [0, 4];
+/// plimsoll_digits::shift_right(&mut x, 3);
+/// assert_eq!(x, [1 << 63, 0]);
+/// ```
 #[inline]
 pub fn shift_right(x: &mut [u64], shift: u32) {
     let Some(last) = x.len().checked_sub(1) else { return };
@@ -244,6 +328,13 @@ pub fn shift_right(x: &mut [u64], shift: u32) {
 
 /// `out = a + b / 2^shift`, or minus with `IS_MINUS`, where the bits that fall off are ignored, but `carry` comes
 /// in at the bottom. The shift is below 64, and b is not longer than a. The new carry comes back.
+///
+/// ```
+/// // 8 + 4 / 2^2
+/// let mut sum = [0];
+/// assert!(!plimsoll_digits::combine_shifted::<false>(&mut sum, &[8], &[4], 2, false));
+/// assert_eq!(sum, [9]);
+/// ```
 #[inline]
 pub fn combine_shifted<const IS_MINUS: bool>(
     out: &mut [u64],
@@ -325,6 +416,12 @@ fn subtract_all(out: &mut [u64], a: &[u64], b: &[u64], mut borrow: bool) -> bool
 }
 
 /// Moves a number up by 1 to 63 bits. The bits at the top fall off, and the highest ones of `below` come in.
+///
+/// ```
+/// let mut x = [1, 1];
+/// plimsoll_digits::shift_left_in(&mut x, 1 << 63, 1);
+/// assert_eq!(x, [3, 2]);
+/// ```
 #[inline]
 pub fn shift_left_in(x: &mut [u64], below: u64, shift: u32) {
     let mut end = x.len();

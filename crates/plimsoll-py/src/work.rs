@@ -72,7 +72,7 @@ const LETTERS: [(&str, Round); 5] = [
     ("u", Round::Away),
 ];
 
-pub fn read_rounding(letter: &str) -> PyResult<Round> {
+pub(crate) fn read_rounding(letter: &str) -> PyResult<Round> {
     let found = LETTERS.iter().find(|(own, _)| *own == letter);
     found.map(|&(_, rounding)| rounding).ok_or_else(|| {
         PyValueError::new_err(format!(
@@ -82,13 +82,13 @@ pub fn read_rounding(letter: &str) -> PyResult<Round> {
     })
 }
 
-pub fn rounding_letter(rounding: Round) -> &'static str {
+pub(crate) fn rounding_letter(rounding: Round) -> &'static str {
     LETTERS.iter().find(|(_, own)| *own == rounding).map_or("n", |&(letter, _)| letter)
 }
 
 /// Does the work without holding on to Python, so that other threads can go on. It looks for signals now and then, and
 /// raises what they raise, such as `KeyboardInterrupt`.
-pub fn run<T: Send>(
+pub(crate) fn run<T: Send>(
     py: Python<'_>,
     c: &mut Context,
     work: impl FnOnce(&mut Context) -> Result<T> + Send,

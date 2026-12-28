@@ -51,7 +51,7 @@ pub(crate) fn fuse(a: f64, b: f64, c: f64) -> f64 {
 }
 
 impl Four {
-    pub const ZERO: Four = Four { re: [0.0; 4], im: [0.0; 4] };
+    pub(crate) const ZERO: Four = Four { re: [0.0; 4], im: [0.0; 4] };
 
     /// The same number four times.
     fn all((re, im): (f64, f64)) -> Four {
@@ -59,7 +59,7 @@ impl Four {
     }
 
     #[inline(always)]
-    pub fn add(self, b: Four) -> Four {
+    pub(crate) fn add(self, b: Four) -> Four {
         Four { re: from_fn(|i| self.re[i] + b.re[i]), im: from_fn(|i| self.im[i] + b.im[i]) }
     }
 
@@ -87,7 +87,7 @@ impl Four {
 
     /// The product with 1 / b, for a `b` of size 1.
     #[inline(always)]
-    pub fn undo_mul(self, b: Four) -> Four {
+    pub(crate) fn undo_mul(self, b: Four) -> Four {
         Four {
             re: from_fn(|i| fuse(self.re[i], b.re[i], self.im[i] * b.im[i])),
             im: from_fn(|i| fuse(self.im[i], b.re[i], -(self.re[i] * b.im[i]))),
@@ -95,7 +95,7 @@ impl Four {
     }
 
     #[inline(always)]
-    pub fn times_i(self) -> Four {
+    pub(crate) fn times_i(self) -> Four {
         Four { re: self.im.map(|x| -x), im: self.re }
     }
 
@@ -196,7 +196,7 @@ pub(crate) struct Roots(Memory<[Four; 3]>);
 
 impl Roots {
     /// For so many blocks at the end, which is a power of two.
-    pub fn new(blocks: usize, limits: &Limits) -> Result<Roots> {
+    pub(crate) fn new(blocks: usize, limits: &Limits) -> Result<Roots> {
         let mut roots = limits.list(blocks)?;
         for q in (0..blocks.ilog2()).step_by(2) {
             let count = 1usize << q;
@@ -218,7 +218,7 @@ impl Roots {
 
     /// The product of `x` and `y` modulo x^m - r, where m is the length of both and r belongs to the block. It is in
     /// `x` then, times the number of blocks at the end, which have `LAST` coefficients.
-    pub fn convolve<const LAST: usize>(
+    pub(crate) fn convolve<const LAST: usize>(
         &self,
         x: &mut [Four],
         mut y: Other,

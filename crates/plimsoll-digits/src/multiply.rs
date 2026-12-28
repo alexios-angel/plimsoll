@@ -9,6 +9,14 @@ use crate::{ONE_ROW, add_rows, columns};
 use plimsoll_base::{Limits, Result};
 
 /// `a * b` into `out`, which has room for the digits of both.
+///
+/// ```
+/// let mut product = [0; 2];
+/// let limits = plimsoll_base::Limits::none();
+/// plimsoll_digits::multiply(&mut product, &[1 << 63], &[6], &limits)?;
+/// assert_eq!(product, [0, 3]);
+/// # plimsoll_base::Result::Ok(())
+/// ```
 pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Result<()> {
     let (a, b) = if a.len() < b.len() { (b, a) } else { (a, b) };
     if b.len() < KARATSUBA {
@@ -49,6 +57,14 @@ pub fn multiply(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Resul
 }
 
 /// `a * a` into `out`, which has room for twice the digits.
+///
+/// ```
+/// let mut product = [0; 2];
+/// let limits = plimsoll_base::Limits::none();
+/// plimsoll_digits::square(&mut product, &[1 << 33], &limits)?;
+/// assert_eq!(product, [0, 4]);
+/// # plimsoll_base::Result::Ok(())
+/// ```
 pub fn square(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     if a.len() < SQUARE_KARATSUBA {
         square_by_digits(out, a);

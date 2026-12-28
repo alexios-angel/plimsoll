@@ -100,7 +100,11 @@ fn mixed() -> PyErr {
 ///
 /// The remainder with the sign of x is a multiple of the last place of x or of y, and it is no larger than either of
 /// them. So it fits into as many bits as the longer one has, and y is added to it exactly before anything is rounded.
-pub fn floor_remainder(x: &Float, y: &Float, c: &mut number::Context) -> Result<(Float, Ordering)> {
+pub(crate) fn floor_remainder(
+    x: &Float,
+    y: &Float,
+    c: &mut number::Context,
+) -> Result<(Float, Ordering)> {
     let mut wide = c.clone();
     wide.precision = x.precision().max(y.precision());
     wide.exponents = number::ExponentRange::WIDEST;

@@ -21,7 +21,7 @@ const _: () = assert!(START.is_multiple_of(align_of::<Number>()));
 
 /// Refuses to start if PyO3 keeps anything in an object besides Python's own part and the value. [`create`] would have
 /// to fill that in, too.
-pub fn check_layout(py: Python<'_>) -> PyResult<()> {
+pub(crate) fn check_layout(py: Python<'_>) -> PyResult<()> {
     let size: usize = py.get_type::<Number>().getattr("__basicsize__")?.extract()?;
     if size == START + size_of::<Number>() {
         return Ok(());
@@ -33,7 +33,7 @@ pub fn check_layout(py: Python<'_>) -> PyResult<()> {
 
 /// A new number, which `fill` gets to see as a zero, and turns into the result. It must not run any code of Python.
 #[inline(always)]
-pub fn create<'py>(
+pub(crate) fn create<'py>(
     context: &Bound<'py, Context>,
     fill: impl FnOnce(&mut Float) -> PyResult<Ordering>,
 ) -> Answer<'py> {

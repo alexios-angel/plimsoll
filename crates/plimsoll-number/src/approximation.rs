@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 /// of 2^-64n that is x + y + 2, and the term x * y is below 1 as long as both errors are below 2^32n. For
 /// a / b the same holds with (1 + x) / (1 - y) - 1, which is at most x + y + 2 * (x + y) * y.
 #[derive(Debug)]
-pub struct Approximation {
+pub(crate) struct Approximation {
     is_negative: bool,
     exponent: i64,
     digits: Digits,
