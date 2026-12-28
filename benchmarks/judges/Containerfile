@@ -13,7 +13,8 @@ COPY *.tar.* ./
 RUN for file in *.tar.*; do tar xf "$file" && rm "$file"; done
 COPY libraries.sh ./
 # GMP's configure script doesn't know every new processor, so its name is given here. The code for
-# Alder Lake is the fastest that GMP has for Intel's processors since 2021.
+# Alder Lake is the fastest that GMP has for Intel's processors since 2021. For a fair comparison on
+# another processor, name that one: build --build-arg PROCESSOR=zen3
 ARG PROCESSOR=alderlake
 RUN sh -ex libraries.sh best $PROCESSOR-pc-linux-gnu -march=native
 RUN sh -ex libraries.sh small x86_64-pc-linux-gnu -march=x86-64

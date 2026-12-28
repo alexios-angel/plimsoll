@@ -1,4 +1,4 @@
-/* What both programs with MPFR share: numbers that look random, a hash, and a clock.
+/* What time.c needs besides MPFR: numbers that look random, a hash, and a clock.
  *
  * Plimsoll's own programs do the same in crates/plimsoll-bench, number for number.
  */
