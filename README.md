@@ -148,8 +148,10 @@ assert str(c.sqrt(2)).startswith("1.41421356237309504880168872420969807856967187
   them all.
 - **Rounding modes are mpmath's letters:** `n` nearest, `c` up, `f` down, `d` towards 0 and `u` away from 0. The last one
   is not MPFR's `RNDU`.
-- **Every call accepts `prec=`, `rounding=`, `seconds=` and `megabytes=`** to override the context.
+- **Options for a single call:** every function that returns a number or a text accepts `prec=` and `rounding=` to override
+  the context, and `seconds=` and `megabytes=` as limits.
 - **NumPy arrays** go in and come out: `c.sqrt(array)` returns an array of numbers.
+- **Numbers and contexts** can be copied and pickled.
 - **Printing** gives the shortest text that reads back as the same number, like Python's own `float`.
 - **Long calls** release the GIL and stop on Ctrl-C.
 
@@ -261,7 +263,7 @@ The results are MPFR's, with the same directions and flags. What differs is who 
 | `mpfr_get_str` | `to_text(&x, 10, None, &mut c)?` |
 | thread-safe, if it was built that way | one context for each thread |
 
-- **Errors are a `Result`:** a precision of 0, text that is no number, a limit that was reached. NaN and overflow are
+- **Errors are a `Result`:** a precision of 0, text that is not a number, a limit that was reached. NaN and overflow are
   ordinary results. No input makes the library panic.
 - **Time limits.** With `c.limits = Limits::none().with_seconds(2.0)?`, a call gives up after about two seconds.
   `with_interrupt` takes a function that decides when to stop.
