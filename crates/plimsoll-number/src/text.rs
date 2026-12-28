@@ -15,6 +15,7 @@ use plimsoll_digits::{
     Places, add_one_place, fraction_digits, fraction_places, from_radix, to_radix,
 };
 use std::cmp::Ordering::{self, Equal};
+use std::fmt;
 
 /// The digits of a number to some base, as ±0.digits * base^exponent.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,6 +26,66 @@ pub struct Text {
     pub digits: String,
     /// The exponent, for the same base.
     pub exponent: i64,
+    /// The base.
+    pub base: u8,
+}
+
+/// The way in which Python writes a `float`: 0.0001 and 123.0, but 1e-05 and 1e+16. Numbers with more digits than a
+/// double can have are written out as long as that doesn't take zeros that stand for unknown digits. Above base 10,
+/// where `e` can be a digit, there is an `@` in front of the exponent, which is always decimal.
+///
+/// ```
+/// use plimsoll_number::{Context, Float, to_text};
+/// let mut c = Context::new(53).unwrap();
+/// let mut text = |x: f64, base| to_text(&Float::from(x), base, Some(3), &mut c).unwrap().0.to_string();
+/// assert_eq!([text(-0.25, 10), text(1234.0, 10), text(1e30, 10)], ["-0.250", "1230.0", "1.00e+30"]);
+/// assert_eq!([text(255.5, 16), text(1e30, 16)], ["ff.8", "c.9f@+24"]);
+/// ```
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Text { is_negative, ref digits, exponent, base } = *self;
+        if is_negative {
+            f.write_str("-")?;
+        }
+        if digits == "inf" || digits == "nan" {
+            return f.write_str(digits);
+        }
+        let count = digits.len();
+        // How many digits are before the point. Zero has one, too.
+        let is_zero = digits.bytes().all(|digit| digit == b'0');
+        let before = if is_zero { 1 } else { exponent };
+        if before > -4 && before <= 0 {
+            return write!(f, "0.{}{digits}", "0".repeat(before.unsigned_abs() as usize));
+        }
+        if before > 0 && (before <= 16 || count > 17 && before <= count as i64) {
+            let before = before as usize;
+            return match digits.split_at_checked(before) {
+                Some((whole, part)) if !part.is_empty() => write!(f, "{whole}.{part}"),
+                // Not by asking for a width: that panics above 65,535.
+                _ => write!(f, "{digits}{}.0", "0".repeat(before - count)),
+            };
+        }
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        let mark = if base > 10 { '@' } else { 'e' };
+        write!(f, "{first}{point}{rest}{mark}{:+03}", before - 1)
+    }
+}
+
+/// The shortest decimal text that gives the same number back. See [`to_shortest_text`].
+///
+/// ```
+/// use plimsoll_number::{Context, Float, div};
+/// let mut c = Context::new(100).unwrap();
+/// let (third, _) = div(&Float::from(1), &Float::from(3), &mut c).unwrap();
+/// assert_eq!(third.to_string(), "0.3333333333333333333333333333335");
+/// assert_eq!([Float::from(-5), Float::from(1e300)].map(|x| x.to_string()), ["-5.0", "1e+300"]);
+/// ```
+impl fmt::Display for Float {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = Context::new(self.precision).and_then(|c| to_shortest_text(self, 10, &c));
+        text.map_err(|_| fmt::Error)?.fmt(f)
+    }
 }
 
 /// The digits as MPFR writes them: up to base 36 in lower case, and above that in upper case first.
@@ -97,7 +158,7 @@ pub fn to_text(
 ) -> Result<(Text, Ordering)> {
     check_base(base)?;
     let is_negative = x.is_negative;
-    let plain = |digits: String| Text { is_negative, digits, exponent: 0 };
+    let plain = |digits: String| Text { is_negative, digits, exponent: 0, base };
     let count = match count {
         None => digits_needed(x.precision, base)?,
         Some(0) => return Err(Error::invalid("a text needs at least one digit")),
@@ -127,7 +188,7 @@ pub fn to_text(
         None => places_of(x.part(), base, count, before, c)?,
     };
     c.flags.inexact |= direction != Equal;
-    Ok((Text { is_negative, digits: in_letters(places, base)?, exponent }, direction))
+    Ok((Text { is_negative, digits: in_letters(places, base)?, exponent, base }, direction))
 }
 
 /// Turns places into letters, in the same memory.

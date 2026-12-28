@@ -173,3 +173,15 @@ fn odd_texts() {
     assert!(from_text("-0", 10, &mut c).unwrap().0.is_negative());
     assert!(from_text("1", 1, &mut c).is_err() && from_text("1", 63, &mut c).is_err());
 }
+
+/// The padding of Rust's formats panics above 65,535.
+#[test]
+fn long_numbers_are_written_out() {
+    let digits = "7".repeat(100_000);
+    let text = |exponent| Text { is_negative: true, digits: digits.clone(), exponent, base: 10 };
+    assert_eq!(text(100_000).to_string(), format!("-{digits}.0"));
+    assert_eq!(text(99_999).to_string(), format!("-{}.7", &digits[1..]));
+    assert_eq!(text(-3).to_string(), format!("-0.000{digits}"));
+    assert_eq!(text(100_001).to_string(), format!("-7.{}e+100000", &digits[1..]));
+    assert_eq!(text(-4).to_string(), format!("-7.{}e-05", &digits[1..]));
+}

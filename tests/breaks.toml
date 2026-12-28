@@ -553,3 +553,10 @@ file = "crates/plimsoll-number/src/fraction.rs"
 old = '            let product = Product::new(y.part(), x.below.part(), c)?;'
 new = '            let product = Product::new(y.part(), y.part(), c)?;'
 test = "plimsoll-number --test ways"
+
+[[break]]
+why = "a long number loses its zeros after the point"
+file = "crates/plimsoll-number/src/text.rs"
+old = '"0".repeat(before.unsigned_abs() as usize)'
+new = '""'
+test = "plimsoll-number --test text"
