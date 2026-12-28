@@ -175,7 +175,7 @@ pub fn subtract_one(x: &mut [u64]) -> bool {
 
 /// `|a - b|` for lists of the same length, or a `b` that is shorter. Says whether `b` was larger.
 pub(crate) fn difference(out: &mut [u64], a: &[u64], b: &[u64]) -> bool {
-    let is_less = trim(a).len() < trim(b).len() || compare(trim(a), trim(b)) == Ordering::Less;
+    let is_less = compare(trim(a), trim(b)).is_lt();
     if is_less {
         let used = trim(b).len();
         subtract(&mut out[..used], &b[..used], &a[..used]);

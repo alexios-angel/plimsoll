@@ -30,4 +30,3 @@ unreachable_pub = "warn"
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 too_many_lines = "warn"
-many_single_char_names = "allow"

@@ -18,18 +18,17 @@ use crate::switch::ROOT_NEWTON;
 use plimsoll_base::{Limits, Result};
 
 /// The square root of `a`, rounded down, for an `a` of an even number of digits, one of whose two highest
-/// bits is set. `root` has half as many digits. Says whether something is left over.
+/// bits is set. `root` has half as many digits. The digits of `a` are used up. Says whether something is left over.
 ///
 /// ```
 /// use plimsoll_base::Limits;
 /// let mut root = [0];
-/// let is_over = plimsoll_digits::square_root(&mut root, &[5, 1 << 62], &Limits::none()).unwrap();
+/// let is_over = plimsoll_digits::square_root(&mut root, &mut [5, 1 << 62], &Limits::none()).unwrap();
 /// assert_eq!((root, is_over), ([1 << 63], true));
 /// ```
-pub fn square_root(root: &mut [u64], a: &[u64], limits: &Limits) -> Result<bool> {
-    let mut rest = a.to_vec();
-    let carry = root_and_rest(root, &mut rest, limits)?;
-    Ok(carry || !trim(&rest[..root.len()]).is_empty())
+pub fn square_root(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<bool> {
+    let carry = root_and_rest(root, a, limits)?;
+    Ok(carry || !trim(&a[..root.len()]).is_empty())
 }
 
 /// Leaves `a - root^2` in the lower half of `a`, and gives its highest bit, for which there is no room
@@ -54,10 +53,11 @@ fn root_and_rest(root: &mut [u64], a: &mut [u64], limits: &Limits) -> Result<boo
     // The lower part is what is left, with the next digits of a, divided by twice the upper part.
     let mut high = u64::from(is_over);
     if compare_same(&a[2 * low..low + n], upper).is_ge() {
-        // This happens only if they are equal, or were before the subtraction.
         subtract_from(&mut a[2 * low..low + n], upper);
         high += 1;
     }
+    // What was left is at most twice the upper part, whose highest bit is set. So now it is smaller than that part, as
+    // the division needs.
     divide_normalized(lower, &mut a[low..low + n], upper, limits)?;
     let mut balance = 0i64;
     if lower[0] & 1 == 1 {
@@ -262,7 +262,7 @@ mod tests {
             a[2 * n - 1] |= 1 << (62 + i / 3 % 2);
             let (mut root, mut exact) = (vec![0; n], vec![0; n]);
             root_high(&mut root, &mut a.clone(), &Limits::none()).unwrap();
-            square_root(&mut exact, &a, &Limits::none()).unwrap();
+            square_root(&mut exact, &mut a, &Limits::none()).unwrap();
             // The exact root was rounded down, so its difference can be 5 at most.
             assert!(!subtract_from(&mut exact, &root), "{n} digits: too large");
             assert!(trim(&exact[1..]).is_empty() && exact[0] < 6, "{n} digits: {exact:?}");
@@ -274,7 +274,7 @@ mod tests {
     fn check(a: &[u64]) {
         let n = a.len() / 2;
         let mut root = vec![7; n];
-        let is_over = square_root(&mut root, a, &Limits::none()).unwrap();
+        let is_over = square_root(&mut root, &mut a.to_vec(), &Limits::none()).unwrap();
         let mut product = vec![0; 2 * n];
         square(&mut product, &root, &Limits::none()).unwrap();
         assert!(compare(trim(&product), trim(a)) != Ordering::Greater, "{n} digits");

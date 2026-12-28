@@ -14,7 +14,7 @@ use crate::switch::{MULDERS, SQUARE_TRANSFORM, TRANSFORM};
 use crate::{ONE_ROW, add_multiple, columns};
 use plimsoll_base::{Limits, Result};
 
-/// The columns of `a * b` from n - 2 on, for two numbers of n digits, n > 1. `out` has room for n + 2 digits. It is
+/// The columns of `a * b` from n - 2 on, for two numbers of n digits, n > 1. `out` has exactly n + 2 digits. It is
 /// too small by less than n units of its second digit.
 ///
 /// ```
@@ -25,6 +25,7 @@ use plimsoll_base::{Limits, Result};
 /// ```
 pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> Result<()> {
     let n = a.len();
+    debug_assert_eq!((out.len(), b.len()), (n + 2, n));
     if columns::multiply_high(out, a, b) {
         return Ok(());
     }
@@ -69,6 +70,7 @@ pub fn multiply_high(out: &mut [u64], a: &[u64], b: &[u64], limits: &Limits) -> 
 /// ```
 pub fn square_high(out: &mut [u64], a: &[u64], limits: &Limits) -> Result<()> {
     let n = a.len();
+    debug_assert_eq!(out.len(), n + 2);
     if columns::square_high(out, a) {
         return Ok(());
     }

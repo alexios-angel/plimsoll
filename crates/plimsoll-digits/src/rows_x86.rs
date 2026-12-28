@@ -6,7 +6,7 @@
 //! as long. They stay for all other processors, and the test compares the two.
 //!
 //! The loops are those of GMP 6.3.0, mpn/x86_64/alderlake/addmul_1.asm and submul_1.asm, with the instructions in
-//! the same order. The code around them is new, and lists of one or two digits go to the safe loop in one case.
+//! the same order. The code around them is new. `add_rows` and `add_multiple` leave short lists to the safe loops.
 //! Copyright 2012, 2013, 2022 Free Software Foundation, Inc. LGPL-3.0-or-later. Contributed to the GNU project by
 //! Torbjörn Granlund.
 #![allow(unsafe_code)]

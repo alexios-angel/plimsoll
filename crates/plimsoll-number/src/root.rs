@@ -91,9 +91,9 @@ fn copy_even(square: &mut [u64], a: Part<'_>) {
 fn exact_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<Ordering> {
     let count = c.digits()? + 1;
     // With an even exponent, the root of the exponent's part is a power of two.
-    let (square, is_cut) = even_digits(a, 2 * count, c)?;
+    let (mut square, is_cut) = even_digits(a, 2 * count, c)?;
     let mut root = c.work(count)?;
-    let is_over = plimsoll_digits::square_root(&mut root, &square, &c.limits)?;
+    let is_over = plimsoll_digits::square_root(&mut root, &mut square, &c.limits)?;
     let raw = Raw {
         is_negative: false,
         exponent: half_up(a.exponent),
@@ -219,7 +219,7 @@ fn exact_inverse_root(out: &mut Float, a: Part<'_>, c: &mut Context) -> Result<O
     let (mut square, mut rest) = (c.limits.zeros(2 * count + 1)?, c.limits.zeros(length + 1)?);
     plimsoll_digits::divide(&mut square, &mut rest, &above, &fraction, &c.limits)?;
     let mut root = c.work(count)?;
-    plimsoll_digits::square_root(&mut root, &square[..2 * count], &c.limits)?;
+    plimsoll_digits::square_root(&mut root, &mut square[..2 * count], &c.limits)?;
     let exponent = 1 - half_up(a.exponent);
     let raw = Raw { is_negative: false, exponent, digits: &root, is_more: true };
     let direction = c.finish(out, raw);

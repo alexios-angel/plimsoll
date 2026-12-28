@@ -88,7 +88,7 @@ macro_rules! loop_of_square {
 pub(crate) fn square_rows(out: &mut [u64], a: &[u64]) {
     let n = a.len();
     // These lines are what makes the block sound.
-    assert!(n >= 4);
+    assert!((4..1 << 32).contains(&n));
     let out = &mut out[..2 * n];
     // The square of the first digit, and twice its products with all others. What the doubling cuts off, the next
     // row adds: its own digit, if the top bit of the one before is set.
@@ -96,11 +96,11 @@ pub(crate) fn square_rows(out: &mut [u64], a: &[u64]) {
     out[0] = low;
     out[n] = multiply_digit(&mut out[1..n], &a[1..], a[0] << 1, high);
     let left = (((n - 3) & !7) as isize).wrapping_neg();
-    // SAFETY: Row i, for i from 1 to n - 1, reads the digits of `a` from i - 1 on, reads and writes those of `out`
-    // from 2 * i to n + i - 1, and writes the one at n + i, which is at most 2 * n - 1. `left` counts the rounds of
-    // eight digits, which are one fewer after every eight rows. The last three rows are written out, and end the
-    // block. Nothing else is touched, not even the stack. This module is compiled only for processors that are
-    // known to have `adx` and `bmi2`.
+    // SAFETY: Row i, for i from 1 to n - 1, reads the digits of `a` from i - 1 on, reads and writes those of `out` from
+    // 2 * i to n + i - 1, and writes the one at n + i, which is at most 2 * n - 1. `left` counts the rounds of eight
+    // digits, which are one fewer after every eight rows. The counter has 32 bits, and n is below 2^32. The last three
+    // rows are written out, and end the block. Nothing else is touched, not even the stack. This module is compiled
+    // only for processors that are known to have `adx` and `bmi2`.
     unsafe {
         asm!(
             "xor ecx, ecx",

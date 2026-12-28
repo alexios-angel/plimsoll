@@ -106,7 +106,7 @@ them: multiplying or dividing two of them updates it, by rules that are proven o
 | up to 256 bits | straight-line code for 1, 2, 3 and 4 digits |
 | up to 1,088 bits | the columns of the upper half, one after the other. The compiler knows each length, so no loop is left |
 | up to about 8,000 bits | the schoolbook method, but only the upper half |
-| the same in the general build, from about 2,800 bits on | the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
+| the same in the general build, from about 2,000 bits on | the upper half from a shorter product and two small ones (Mulders), with Karatsuba's method inside |
 | longer | a Fourier transform, from about 11,000 bits on in the general build |
 
 **Why only the upper half?** The product of two numbers of n digits has 2n of them, and the lower n are
@@ -170,8 +170,8 @@ Two more ideas make it fast:
 
 ## Quotients and roots
 
-- **Up to 256 bits,** the first estimate of a digit comes from ordinary doubles. It is checked and corrected with
-  whole numbers, so every machine gets the same digits.
+- **Up to 256 bits,** the first estimate of a digit comes from a table, from ordinary doubles, or from a division of
+  128-bit numbers. It is checked and corrected with whole numbers, so every machine gets the same digits.
 - **Longer ones** are computed with one digit more than needed, and are wrong by a few units of that
   digit. If that isn't enough, an exact division or root with its remainder decides.
 - **Long ones** go through products, by Newton's method: from an approximation of 1/b, one step makes

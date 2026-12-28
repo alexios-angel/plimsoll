@@ -1,7 +1,7 @@
 //! Quotients and square roots of one to four digits, for lengths that the compiler knows.
 //!
-//! The first digit starts from a quotient or a root of doubles. It is only a guess: whole numbers check it and
-//! put it right, so every machine gives the same digits. In the comments, B is 2^64.
+//! The first guess for a digit comes from a table, from doubles, or from a division of 128-bit numbers. Whole numbers
+//! check it and put it right, so every machine gives the same digits. In the comments, B is 2^64.
 
 use crate::divide::TopTwo;
 
@@ -40,7 +40,8 @@ pub fn subtract_fixed<const N: usize>(
 #[inline(always)]
 pub fn divide_pair(high: u64, low: u64, divisor: u64) -> (u64, u64) {
     if cfg!(target_arch = "x86_64") {
-        // This is one instruction there, and takes a third of the time of the other way.
+        // The compiler calls its library here, which divides with one instruction. That takes a third of the time of
+        // the other way.
         let (number, divisor) = (pair(high, low), u128::from(divisor));
         return ((number / divisor) as u64, (number % divisor) as u64);
     }
@@ -150,7 +151,7 @@ pub fn quotient_below<const N: usize>(rest: [u64; N], divisor: &[u64; N]) -> Opt
 }
 
 /// The root of [`root_fixed`] in less time, but only nearly right: the true one is larger by less than 33. There
-/// is one for one or two digits only.
+/// is one for one or two digits only. `below` is at most 2^63.
 ///
 /// ```
 /// let [root] = plimsoll_digits::root_below(&[1 << 62], 0).unwrap();
@@ -158,6 +159,7 @@ pub fn quotient_below<const N: usize>(rest: [u64; N], divisor: &[u64; N]) -> Opt
 /// ```
 #[inline(always)]
 pub fn root_below<const N: usize>(high: &[u64; N], below: u64) -> Option<[u64; N]> {
+    debug_assert!(below <= 1 << 63);
     let mut digits = [0; N];
     if N == 1 {
         digits[0] = root_of_digit(high[0]);
@@ -172,8 +174,11 @@ pub fn root_below<const N: usize>(high: &[u64; N], below: u64) -> Option<[u64; N
     Some(digits)
 }
 
-/// The square root of a number n of two digits, times B. This follows mpfr_sqrt2_approx in MPFR 4.2.2, src/sqrt.c,
-/// but finds the first digit without branches.
+/// The square root of a number n of two digits, times B.
+///
+/// This follows mpfr_sqrt2_approx in MPFR 4.2.2, src/sqrt.c, translated to Rust, but finds the first digit without
+/// branches. Copyright 1999-2025 Free Software Foundation, Inc. LGPL-3.0-or-later. Contributed by the Pascaline and
+/// Caramba projects, INRIA.
 #[inline(always)]
 fn root_of_two(high: u64, low: u64) -> Option<u128> {
     let x = inverse_root_digit(high);
@@ -273,11 +278,11 @@ static INVERSE_ROOTS: [(u64, u64); 1024] = {
     table
 };
 
-/// 2^53 / sqrt(d) for a `d` from 2^62 on, too small by less than 2^-16 of its size. The second number is d / 2^27,
+/// 2^53 / sqrt(d) for a `d` from 2^62 on, too small by less than 2^-16.5 of its size. The second number is d / 2^27,
 /// rounded up.
 ///
-/// This function and the next two follow MPFR 4.2.2, src/invsqrt_limb.h, translated to Rust, with other names and
-/// without the reductions after the product. Copyright 2017-2025 Free Software Foundation, Inc.
+/// This function, the next one, `inverse_root_digit` and `root_of_digit` follow MPFR 4.2.2, src/invsqrt_limb.h,
+/// translated to Rust, with other names and bounds of their own. Copyright 2017-2025 Free Software Foundation, Inc.
 /// LGPL-3.0-or-later. Contributed by the Pascaline and Caramba projects, INRIA.
 #[inline(always)]
 fn coarse_inverse_root(d: u64) -> (u64, u64) {
@@ -297,7 +302,7 @@ fn coarse_inverse_root(d: u64) -> (u64, u64) {
 fn inverse_root(d: u64) -> u64 {
     let (v, short) = coarse_inverse_root(d);
     // Another step. Here e = 1 - v^2 * d / 2^106 is from 0 to 2^-15, so e * 2^79 is known from its lowest 64
-    // bits. The step leaves 3/2 * 2^-32 / 2. `short` is too large by up to 1, which costs v^3 / 2^70 < 0.1.
+    // bits. The step leaves 3/2 * 2^-33. `short` is too large by up to 1, which costs v^3 / 2^70 < 0.1.
     let error = (v * v).wrapping_mul(short).wrapping_neg();
     (v << 10) + (((u128::from(v) * u128::from(error)) >> 64) as u64 >> 6)
 }
@@ -305,9 +310,8 @@ fn inverse_root(d: u64) -> u64 {
 /// Up to here, 2^96 / sqrt(d) is at least B + 25.
 const ALMOST_ALL: u64 = u64::MAX - 63;
 
-/// 2^96 / sqrt(d) - B for a `d` from 2^62 to `ALMOST_ALL`, too small by less than 25.
-///
-/// This follows __gmpfr_invsqrt_limb_approx in the same file, with a bound of its own.
+/// 2^96 / sqrt(d) - B for a `d` from 2^62 to `ALMOST_ALL`, too small by less than 25. This is MPFR's
+/// __gmpfr_invsqrt_limb_approx.
 #[inline(always)]
 fn inverse_root_digit(d: u64) -> u64 {
     // This is V = 2^63 / sqrt(d), too small by a part p of its size, which is below 2^-32 + 1.1 / V.
@@ -321,18 +325,19 @@ fn inverse_root_digit(d: u64) -> u64 {
     (v << 33).wrapping_add((v * error) >> 29)
 }
 
-/// The square root of `high * B`, too small by less than 30, for a `high` from 2^62 on.
+/// The square root of `high * B`, too small by less than 30, for a `high` from 2^62 on. This is MPFR's
+/// __gmpfr_sqrt_limb_approx without the corrections after the product.
 #[inline(always)]
 fn root_of_digit(high: u64) -> u64 {
     let x = inverse_root(high);
-    // First y = sqrt(high), which is below 2^32. It is too small by less than 4.9: the relative error of x makes
-    // 1, its 1.1 make up to 1.1 * sqrt(high) / 2^31 = 2.2, the bits cut off from `high` 1, and the rounding 1
-    // (0.7 for a power of two, where the first of these is largest).
+    // First y = sqrt(high), which is s * 2^32 for an s from 1/2 to 1. It is too small by less than s for the relative
+    // error of x, 2.2 * s^2 for its 1.1, 1 / (2 * s) for the bits cut off from `high`, and 1 for the rounding. This d
+    // is below 3.1 at s = 1/2, and grows to less than 4.7 at s = 1.
     let y = (x * (high >> 31)) >> 32;
     let left = high - y * y;
-    // Then y * 2^32 + left * x / 2^32. If y is too small by d, this is too small by d^2 * 2^31 / sqrt(high),
-    // which is at most 12 at both ends of the range, and by d * 2^32 times the relative error of x. That is
-    // 2.2 * 4.9 + 4.9 = 15.7 at most. The rounding adds 1.
+    // Then y * 2^32 + left * x / 2^32. This is too small by d^2 / (2 * s), which is a convex function of s and so
+    // largest at one of the ends: 9.7 or 11.1. The relative error of x adds d * 2^32 times itself. That is at most
+    // (1 + 2.2) * 4.7 = 15.1. The rounding adds 1.
     (y << 32) + ((u128::from(x) * u128::from(left)) >> 32) as u64
 }
 
@@ -557,7 +562,7 @@ mod tests {
     fn check_third_step(d: u64) {
         let (mut square, mut root) = ([0; 5], [0; 2]);
         crate::divide_digit(&mut square, &[!0, !0, !0, !0, (1 << 62) - 1], d);
-        crate::square_root(&mut root, &square[..4], &Limits::none()).unwrap();
+        crate::square_root(&mut root, &mut square[..4], &Limits::none()).unwrap();
         let error = (pair(root[1], root[0]) >> 63) - pair(1, inverse_root_digit(d));
         assert!(error < 25, "{d}: {error}");
     }
@@ -632,7 +637,7 @@ mod tests {
             number[N..].copy_from_slice(&high);
             number[N - 1] = (i as u64 / 2 % 2) << 63;
             let mut root = vec![0; N];
-            crate::square_root(&mut root, &number, &Limits::none()).unwrap();
+            crate::square_root(&mut root, &mut number.clone(), &Limits::none()).unwrap();
             let (mut square, mut rest) = (vec![0; 2 * N], vec![0; 2 * N]);
             crate::square(&mut square, &root, &Limits::none()).unwrap();
             crate::subtract(&mut rest, &number, &square);

@@ -35,7 +35,7 @@ const CHUNKS: [Chunk; 256] = {
     let mut chunks = [Chunk { value: 0, places: 0, base: 0 }; 256];
     let mut base = 0;
     while base < 256 {
-        // There are no numbers to the bases 0 and 1, so those count as 2.
+        // There are no numbers to the bases 0 and 1. `Chunk::new` refuses them.
         let own = if base < 2 { 2 } else { base as u64 };
         let (mut value, mut places) = (own, 1);
         while let Some(next) = value.checked_mul(own) {
@@ -56,6 +56,7 @@ struct Power {
 }
 
 /// The first places of a fraction, and what is left of it.
+#[derive(Debug)]
 pub struct Places {
     /// The places as numbers.
     pub places: Vec<u8>,
@@ -111,8 +112,11 @@ impl Power {
 }
 
 impl Chunk {
-    fn new(base: u8) -> Chunk {
-        CHUNKS[usize::from(base)]
+    fn new(base: u8) -> Result<Chunk> {
+        if base < 2 {
+            return Err(Error::invalid(format!("a base must be from 2 to 255, not {base}")));
+        }
+        Ok(CHUNKS[usize::from(base)])
     }
 
     /// The powers that so many chunks are cut at: `first`, twice that, and so on, each less than all of them. No more
@@ -277,7 +281,7 @@ pub fn add_one_place(places: &mut [u8], base: u8) -> bool {
     true
 }
 
-/// How many digits a fraction needs for so many places to a base.
+/// How many digits a fraction needs for so many places to a base from 2 to 255.
 ///
 /// ```
 /// // A digit holds 19 decimal places. Two more digits take the errors.
@@ -285,12 +289,12 @@ pub fn add_one_place(places: &mut [u8], base: u8) -> bool {
 /// ```
 #[must_use]
 pub fn fraction_digits(count: usize, base: u8) -> usize {
-    count / Chunk::new(base).places + GUARD
+    count / CHUNKS[usize::from(base)].places + GUARD
 }
 
-/// The first `count` places of the fraction x / B^n, for the n digits of x. There have to be as many as
-/// [`fraction_digits`] says. The true fraction may be larger by less than `error` units of the last digit, but it is
-/// below 1. [`Places::is_certain`] says whether that could change a place.
+/// The first `count` places of the fraction x / B^n to a base from 2 to 255, for the n digits of x. There have to be as
+/// many as [`fraction_digits`] says. The true fraction may be larger by less than `error` units of the last digit, but
+/// it is below 1. [`Places::is_certain`] says whether that could change a place.
 ///
 /// ```
 /// use plimsoll_base::Limits;
@@ -305,7 +309,7 @@ pub fn fraction_places(
     count: usize,
     limits: &Limits,
 ) -> Result<Places> {
-    let chunk = Chunk::new(base);
+    let chunk = Chunk::new(base)?;
     let powers = chunk.powers(x.len() - GUARD, WRITE, limits)?;
     let mut error = u128::from(error) + u128::from(LOSS);
     let (mut places, _room) = limits.plain_list(count)?;
@@ -322,14 +326,14 @@ pub fn fraction_places(
     Ok(Places { places, rest, error })
 }
 
-/// The places of a number to a base, the highest first. Zero has none.
+/// The places of a number to a base from 2 to 255, the highest first. Zero has none.
 ///
 /// ```
 /// use plimsoll_base::Limits;
 /// assert_eq!(plimsoll_digits::to_radix(&[1024], 10, &Limits::none()).unwrap(), [1, 0, 2, 4]);
 /// ```
 pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
-    let (x, chunk) = (trim(x), Chunk::new(base));
+    let (x, chunk) = (trim(x), Chunk::new(base)?);
     if x.is_empty() {
         return Ok(Vec::new());
     }
@@ -353,7 +357,7 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     let count = all.chunks * chunk.places;
     let found = fraction_places(&mut quotient[..size], 1, base, count, limits)?;
     if !found.is_certain() {
-        return Err(Error::invalid("a whole number has a last place"));
+        return Err(Error::invalid("internal error: the places of a whole number are uncertain"));
     }
     let Places { mut places, .. } = found;
     let zeros = places.iter().take_while(|&&place| place == 0).count();
@@ -361,14 +365,14 @@ pub fn to_radix(x: &[u64], base: u8, limits: &Limits) -> Result<Vec<u8>> {
     Ok(places)
 }
 
-/// The number with these places to a base, the highest first. Each place has to be below the base.
+/// The number with these places to a base from 2 to 255, the highest first. Each place has to be below the base.
 ///
 /// ```
 /// use plimsoll_base::Limits;
 /// assert_eq!(*plimsoll_digits::from_radix(&[1, 0, 2, 4], 10, &Limits::none()).unwrap(), [1024]);
 /// ```
 pub fn from_radix(text: &[u8], base: u8, limits: &Limits) -> Result<Memory<u64>> {
-    let chunk = Chunk::new(base);
+    let chunk = Chunk::new(base)?;
     if text.len() <= chunk.places {
         let mut x = vec![chunk.read_chunk(text)];
         trim_list(&mut x);
@@ -412,6 +416,15 @@ mod tests {
                 assert!(text == slow(&x, base), "{count} digits to the base {base}");
                 assert!(*from_radix(&text, base, &Limits::none()).unwrap() == x);
             }
+        }
+    }
+
+    #[test]
+    fn there_are_no_numbers_to_the_bases_0_and_1() {
+        for base in [0, 1] {
+            assert!(to_radix(&[5], base, &Limits::none()).is_err());
+            assert!(from_radix(&[0], base, &Limits::none()).is_err());
+            assert!(fraction_places(&mut [5; 8], 1, base, 0, &Limits::none()).is_err());
         }
     }
 
