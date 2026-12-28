@@ -5,6 +5,7 @@
 
 use crate::operations::OPERATIONS;
 use crate::{Answer, Question};
+use plimsoll_number::{Context, Round, from_text, sub};
 
 /// A fault of the judge.
 pub struct Fault {
@@ -46,6 +47,26 @@ fn ignores_the_range(question: &Question, ours: &Answer, theirs: &Answer) -> boo
     is_case && ours.flags & OUT_OF_RANGE != 0 && theirs.flags & OUT_OF_RANGE == 0
 }
 
+/// The number is halfway between two texts to an odd base, ours is the even one, and MPFR's is beside it.
+fn rounds_a_tie_twice(question: &Question, ours: &Answer, theirs: &Answer) -> bool {
+    let (x, base) = (&question.floats[0], question.integers[0].unsigned_abs() as u8);
+    let (Some(exponent), true) = (x.exponent(), base % 2 == 1) else { return false };
+    let mut c = Context::new(1 << 16).expect("not 0");
+    let mut whole =
+        |text: &str| Some(from_text(text.trim_start_matches('-'), base, &mut c).ok()?.0);
+    let (Some(our), Some(their)) = (whole(&ours.text), whole(&theirs.text)) else { return false };
+    let gap = sub(&our, &their, &mut c).map(|(gap, _)| gap.to_f64(Round::Nearest));
+    // The last bit of x stands for 1/2, and a power of an odd base doesn't change that.
+    let is_tie = exponent - x.min_precision() as i64 == -1
+        && ours.text.trim_start_matches('-').len() as i64 >= ours.integer;
+    let is_even = our.exponent().is_some_and(|exponent| exponent > our.min_precision() as i64);
+    question.rounding == Round::Nearest
+        && is_tie
+        && is_even
+        && matches!(gap, Ok(1.0 | -1.0))
+        && *ours == Answer { text: ours.text.clone(), ..theirs.clone() }
+}
+
 const FMMA: &str = "A product that is not zero but smaller than the exponent range allows, plus zero, gives \
                     0 without the flag for underflow, even where the rounding goes away from 0. The product \
                     of two numbers other than 0 is not 0, and with a wider range MPFR agrees.";
@@ -73,6 +94,14 @@ pub const FAULTS: &[Fault] = &[
         explains: |question, ours, theirs| {
             question.integers[0].count_ones() == 1 && lacks_only(ours, theirs, INEXACT_FLAG)
         },
+    },
+    Fault {
+        name: "get_str",
+        proof: "The number is exactly in the middle between two texts to an odd base. The manual promises the one \
+                that is an even number. MPFR first rounds to one digit more and then again, so it can give the \
+                other one: 3/2 with three digits to the base 3 is 13.5 / 9, and it gives 111 = 13 and not \
+                112 = 14.",
+        explains: rounds_a_tie_twice,
     },
     Fault {
         name: "remquo",
