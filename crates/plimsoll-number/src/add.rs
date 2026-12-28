@@ -277,19 +277,26 @@ pub(crate) fn add_parts(
     let lowest = a.digits.len().max(skip + b.digits.len() + usize::from(shift > 0));
     // One more digit at the top takes the carry.
     let mut work = c.work(lowest + 1)?;
-    work[lowest - a.digits.len()..lowest].copy_from_slice(a.digits);
-    let mut moved = c.moved(b.digits, shift)?;
-    let place = lowest - skip - moved.len();
+    let is_sum = a.is_negative == b.is_negative;
+    let is_below = if lowest == a.digits.len() {
+        combine_inside(&mut work, a.digits, b.digits, (skip, shift), is_sum)
+    } else {
+        work[lowest - a.digits.len()..lowest].copy_from_slice(a.digits);
+        let moved = c.moved(b.digits, shift)?;
+        let place = lowest - skip - moved.len();
+        if is_sum {
+            add_digits(&mut work[place..], &moved)
+        } else {
+            subtract_from(&mut work[place..], &moved)
+        }
+    };
     let mut is_negative = a.is_negative;
-    if a.is_negative == b.is_negative {
-        add_digits(&mut work[place..], &moved);
-    } else if subtract_from(&mut work[place..], &moved) {
+    if is_below {
         // b was larger, so this is 2^64n minus the size. That happens only for equal exponents.
         is_negative = b.is_negative;
         work.iter_mut().for_each(|digit| *digit = !*digit);
         add_one(&mut work);
     }
-    moved.clear();
     let is_zero = work.iter().all(|&digit| digit == 0);
     let direction = if is_zero {
         Ok(c.zero(out, c.sign_of_zero(), Equal))
@@ -300,6 +307,40 @@ pub(crate) fn add_parts(
     };
     c.give_back(work);
     direction
+}
+
+/// `out = a + b / 2^gap`, or minus, in one pass, for a b that doesn't reach below the lowest digit of a. `out` has one
+/// more digit than a. Says whether the result is below zero.
+#[inline]
+fn combine_inside(
+    out: &mut [u64],
+    a: &[u64],
+    b: &[u64],
+    (skip, shift): (usize, u32),
+    is_sum: bool,
+) -> bool {
+    // The lowest digit of b comes to this place, and the bits that the shift moves out of it to the one below.
+    let place = a.len() - skip - b.len();
+    let mut carry = false;
+    if shift == 0 {
+        out[..place].copy_from_slice(&a[..place]);
+    } else {
+        let below = b[0] << (64 - shift);
+        out[..place - 1].copy_from_slice(&a[..place - 1]);
+        (out[place - 1], carry) = if is_sum {
+            a[place - 1].overflowing_add(below)
+        } else {
+            a[place - 1].overflowing_sub(below)
+        };
+    }
+    let (out, top) = out[place..].split_at_mut(a.len() - place);
+    if is_sum {
+        top[0] = combine_shifted::<false>(out, &a[place..], b, shift, carry).into();
+        return false;
+    }
+    let is_below = combine_shifted::<true>(out, &a[place..], b, shift, carry);
+    top[0] = if is_below { u64::MAX } else { 0 };
+    is_below
 }
 
 impl Context {
@@ -385,6 +426,37 @@ mod tests {
             assert_eq!(fast.part().digits, slow.part().digits, "{a:?} + {b:?}");
             assert_eq!(fast.is_negative, slow.is_negative, "{a:?} + {b:?}");
             assert_eq!(c.flags, general.flags, "{a:?} + {b:?}");
+        }
+    }
+
+    /// Zeros below a number change nothing, but decide which code adds it.
+    #[test]
+    fn one_pass_agrees_with_separate_steps() {
+        let mut random = Random::new(8);
+        let roundings = [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away];
+        for i in 0..40_000usize {
+            let count = 1 + random.below(20);
+            let length = 1 + random.below(24);
+            let gap = random.below([1, 64 * count, 700][i % 3]) as i64;
+            let a = number(&mut random, length, 0, gap);
+            let mut b = number(&mut random, count, 0, 0);
+            if i % 7 == 0 {
+                b.clone_from(&a);
+                b.is_negative ^= i % 2 == 0;
+            }
+            let mut c = Context::new(1 + random.below(1500) as u64).unwrap();
+            c.rounding = roundings[i % 5];
+            let longer = |x: &Float| [&[0; 40], x.digits()].concat();
+            let (more_a, more_b) = (longer(&a), longer(&b));
+            let (mut one, mut many) = (Float::default(), Float::default());
+            let x = Part { digits: &more_a, ..a.part() };
+            let y = Part { digits: &more_b, ..b.part() };
+            let direction = add_parts(&mut one, x, b.part(), &mut c).unwrap();
+            let expected = add_parts(&mut many, a.part(), y, &mut c).unwrap();
+            assert_eq!(direction, expected, "{a:?} + {b:?}");
+            assert_eq!((one.kind, one.exponent), (many.kind, many.exponent), "{a:?} + {b:?}");
+            assert_eq!(one.part().digits, many.part().digits, "{a:?} + {b:?}");
+            assert_eq!(one.is_negative, many.is_negative, "{a:?} + {b:?}");
         }
     }
 }

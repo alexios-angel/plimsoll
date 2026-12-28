@@ -85,11 +85,7 @@ fn multiply_upper(
 ) -> Result<Option<Ordering>> {
     let count = a.digits.len();
     let mut work = c.work(count + 2)?;
-    if std::ptr::eq(a.digits, b.digits) {
-        plimsoll_digits::square_high(&mut work, a.digits, &c.limits)?;
-    } else {
-        plimsoll_digits::multiply_high(&mut work, a.digits, b.digits, &c.limits)?;
-    }
+    upper_digits(&mut work, a, b, c)?;
     let mut direction = None;
     if is_settled(&work, c.precision, count as u64) {
         let is_negative = a.is_negative != b.is_negative;
@@ -133,6 +129,15 @@ fn product_digits(work: &mut [u64], a: Part<'_>, b: Part<'_>, c: &Context) -> Re
         plimsoll_digits::square(work, a.digits, &c.limits)
     } else {
         plimsoll_digits::multiply(work, a.digits, b.digits, &c.limits)
+    }
+}
+
+/// The upper digits of a product, two more than each of the two numbers has.
+fn upper_digits(work: &mut [u64], a: Part<'_>, b: Part<'_>, c: &Context) -> Result<()> {
+    if std::ptr::eq(a.digits, b.digits) {
+        plimsoll_digits::square_high(work, a.digits, &c.limits)
+    } else {
+        plimsoll_digits::multiply_high(work, a.digits, b.digits, &c.limits)
     }
 }
 
@@ -235,8 +240,72 @@ pub(crate) fn fused_any(
         let z = Float { is_negative: z_is_negative, ..z.clone() };
         return crate::add::add_to(out, &product, &z, c);
     }
-    let product = Product::new(a.part(), b.part(), c)?;
-    add_parts(out, product.part(), Part { is_negative: z_is_negative, ..z.part() }, c)
+    let (a, b, z) = (a.part(), b.part(), Part { is_negative: z_is_negative, ..z.part() });
+    let mut here = [0; HERE];
+    if let Some(digits) = here.get_mut(..a.digits.len() + b.digits.len()) {
+        product_digits(digits, a, b, c)?;
+        let exponent = a.exponent + b.exponent - normalize(digits);
+        return add_parts(out, Part { is_negative, exponent, digits }, z, c);
+    }
+    if let Some(direction) = fused_upper(out, a, b, z, c)? {
+        return Ok(direction);
+    }
+    let product = Product::new(a, b, c)?;
+    add_parts(out, product.part(), z, c)
+}
+
+/// Products of up to this many digits are kept without asking for memory.
+const HERE: usize = 48;
+
+/// From this many digits on, the upper half of a product and two sums take less time than the whole product and one.
+const FUSED: usize = 100;
+
+/// `a * b + z`, if the upper half of the product is enough to round it.
+///
+/// The product lies between its upper half and that plus the largest possible error. If both give the same result in
+/// the same direction, with the same flags, then so does everything between them, because rounding keeps the order.
+fn fused_upper(
+    out: &mut Float,
+    a: Part<'_>,
+    b: Part<'_>,
+    z: Part<'_>,
+    c: &mut Context,
+) -> Result<Option<Ordering>> {
+    let count = a.digits.len();
+    if count < FUSED || b.digits.len() != count {
+        return Ok(None);
+    }
+    let mut product = Product::upper(a, b, c)?;
+    let flags = c.flags;
+    let below = add_parts(out, product.part(), z, c)?;
+    let flags_below = std::mem::replace(&mut c.flags, flags);
+    // The digits may have moved up by one bit.
+    if plimsoll_digits::add_to(&mut product.digits[1..], &[2 * count as u64]) {
+        return Ok(None);
+    }
+    let mut other = Float::default();
+    let above = add_parts(&mut other, product.part(), z, c)?;
+    let is_same = above == below
+        && above != Equal
+        && c.flags == flags_below
+        && (other.kind, other.is_negative, other.exponent)
+            == (out.kind, out.is_negative, out.exponent)
+        && other.digits() == out.digits();
+    if !is_same {
+        c.flags = flags;
+    }
+    Ok(is_same.then_some(above))
+}
+
+/// Moves the digits of a product up if their highest bit is 0, and says by how many bits. Two numbers from 1/2 to 1
+/// have a product from 1/4 to 1, so that is one at most.
+#[inline]
+fn normalize(digits: &mut [u64]) -> i64 {
+    if digits.last().is_none_or(|top| top >> 63 == 1) {
+        return 0;
+    }
+    plimsoll_digits::shift_left_in(digits, 0, 1);
+    1
 }
 
 /// The exact product of two regular numbers.
@@ -252,16 +321,23 @@ impl Product {
         crate::float::reserve(&mut digits, a.digits.len() + b.digits.len())?;
         digits.resize(a.digits.len() + b.digits.len(), 0);
         product_digits(&mut digits, a, b, c)?;
-        let mut exponent = a.exponent + b.exponent;
-        // Two numbers from 1/2 to 1 have a product from 1/4 to 1.
-        if digits.last().is_some_and(|top| top >> 63 == 0) {
-            let mut below = 0;
-            for digit in &mut digits {
-                (*digit, below) = (*digit << 1 | below, *digit >> 63);
-            }
-            exponent -= 1;
-        }
-        Ok(Product { is_negative: a.is_negative != b.is_negative, exponent, digits })
+        Ok(Product::normal(a, b, digits))
+    }
+
+    /// The upper half of a product of numbers with the same length n. It is too small by less than 2 * n units of its
+    /// second digit.
+    fn upper(a: Part<'_>, b: Part<'_>, c: &Context) -> Result<Product> {
+        let mut digits = Vec::new();
+        crate::float::reserve(&mut digits, a.digits.len() + 2)?;
+        digits.resize(a.digits.len() + 2, 0);
+        upper_digits(&mut digits, a, b, c)?;
+        Ok(Product::normal(a, b, digits))
+    }
+
+    /// Moves the digits up if their highest bit is 0.
+    fn normal(a: Part<'_>, b: Part<'_>, mut digits: Vec<u64>) -> Product {
+        let exponent = a.exponent + b.exponent - normalize(&mut digits);
+        Product { is_negative: a.is_negative != b.is_negative, exponent, digits }
     }
 
     pub(crate) fn part(&self) -> Part<'_> {
@@ -405,5 +481,39 @@ pub(crate) mod tests {
         }
         // Neither all nor none, or this would test nothing.
         assert!((50_000..99_000).contains(&settled), "{settled}");
+    }
+
+    /// The same for a product and a sum. The sums are often close to a number, or nearly cancel out.
+    #[test]
+    fn upper_halves_are_enough_for_fused_sums() {
+        let mut random = Random::new(4);
+        let mut settled = 0;
+        for i in 0..2_000 {
+            let count = FUSED + i % 9;
+            let (a, b) = (number(&mut random, count), number(&mut random, count));
+            let mut c = Context::new(64 * count as u64 - random.below(130) as u64).unwrap();
+            let mut z = number(&mut random, count);
+            if i % 3 == 0 {
+                z = crate::mul(&a, &b, &mut c).unwrap().0.negated();
+            }
+            z.exponent += [0, 0, 1, -64, 6_400, -6_400, 6_300][i % 7];
+            for rounding in [Round::Nearest, Round::Zero, Round::Up, Round::Down, Round::Away] {
+                c.rounding = rounding;
+                let (mut fast, mut slow) = (Float::default(), Float::default());
+                let Some(direction) =
+                    fused_upper(&mut fast, a.part(), b.part(), z.part(), &mut c).unwrap()
+                else {
+                    continue;
+                };
+                settled += 1;
+                let whole = Product::new(a.part(), b.part(), &c).unwrap();
+                let expected = add_parts(&mut slow, whole.part(), z.part(), &mut c).unwrap();
+                assert_eq!(
+                    (direction, fast.digits(), fast.exponent),
+                    (expected, slow.digits(), slow.exponent)
+                );
+            }
+        }
+        assert!((5_000..9_900).contains(&settled), "{settled}");
     }
 }
