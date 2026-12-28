@@ -288,6 +288,10 @@ impl Float {
         self.kind = kind;
         self.is_negative = is_negative;
         self.precision = precision;
+        // Fast code looks only at this count to see that a number is regular.
+        if let Digits::Here(count, _) = &mut self.digits {
+            *count = 0;
+        }
     }
 }
 

@@ -70,7 +70,7 @@ fn away(x: &mut Float, range: ExponentRange) -> Result<()> {
         *top = 1 << 63;
     }
     if x.exponent >= range.max() {
-        x.kind = Kind::Infinite;
+        x.set_special(Kind::Infinite, x.is_negative, x.precision);
     } else {
         x.exponent += 1;
     }
@@ -85,7 +85,7 @@ fn toward_zero(x: &mut Float, range: ExponentRange) -> Result<()> {
     // It was a power of two. All bits are ones now, except for the first one.
     *top |= 1 << 63;
     if x.exponent <= range.min() {
-        x.kind = Kind::Zero;
+        x.set_special(Kind::Zero, x.is_negative, x.precision);
     } else {
         x.exponent -= 1;
     }

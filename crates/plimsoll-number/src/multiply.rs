@@ -4,6 +4,7 @@ use crate::add::add_parts;
 use crate::context::Context;
 use crate::float::{Float, Kind, Part};
 use crate::round::Raw;
+use crate::short::with_count;
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal};
 
@@ -33,6 +34,17 @@ pub fn mul(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
 /// ```
 #[inline]
 pub fn mul_to(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<Ordering> {
+    with_count!(c, multiply(out, a, b, c), multiply_any(out, a, b, c))
+}
+
+/// The product of two numbers of any kind and length.
+#[inline(never)]
+pub(crate) fn multiply_any(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    c: &mut Context,
+) -> Result<Ordering> {
     if a.kind != Kind::Regular || b.kind != Kind::Regular {
         return Ok(special_product(out, a, b, c));
     }

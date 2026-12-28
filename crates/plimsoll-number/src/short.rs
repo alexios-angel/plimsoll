@@ -1,0 +1,257 @@
+//! Sums and products of numbers of one to four digits, when both operands and the result have equally many.
+//!
+//! These are arrays of a fixed size, so the compiler unrolls the loops, and nothing is allocated. Whatever is
+//! rare is left to the general code.
+
+use crate::context::{Context, Round};
+use crate::float::{Digits, Float, INLINE, Kind};
+use crate::round::{direction, unused_bits};
+use plimsoll_base::Result;
+use std::cmp::Ordering::{self, Equal};
+use std::hint::select_unpredictable;
+
+/// The digits of a result with its highest bit set, and what follows below them.
+struct Long<const N: usize> {
+    is_negative: bool,
+    exponent: i64,
+    digits: [u64; N],
+    /// The next 64 bits.
+    next: u64,
+    /// Whether anything that isn't zero follows after those.
+    is_more: bool,
+}
+
+/// The digits of a regular number, if they are in the number itself.
+#[inline(always)]
+pub(crate) fn digits_of<const N: usize>(x: &Float) -> Option<&[u64; N]> {
+    match &x.digits {
+        Digits::Here(count, digits) if usize::from(*count) == N => digits.first_chunk(),
+        _ => None,
+    }
+}
+
+impl Context {
+    /// Rounds like [`Context::finish`], for a number of digits that is known to the compiler.
+    #[inline(always)]
+    fn finish_short<const N: usize>(&mut self, out: &mut Float, x: Long<N>) -> Result<Ordering> {
+        let Long { is_negative, mut exponent, mut digits, next, is_more } = x;
+        let unused = unused_bits(self.precision);
+        // The bits that are cut off, moved to the top of a word. Whatever is lower only counts as "not zero",
+        // and one bit at the bottom says that.
+        let low = digits[0];
+        let cut = if unused == 0 { next } else { low << (64 - unused) | u64::from(next != 0) };
+        let cut = cut | u64::from(is_more);
+        let is_exact = cut == 0;
+        let grows = if self.rounding == Round::Nearest {
+            // More than a half, or a half while the last bit is 1.
+            cut > (1 << 63) - (low >> unused & 1)
+        } else {
+            !is_exact && self.rounding.grows(is_negative) == Some(true)
+        };
+        digits[0] = low >> unused << unused;
+        let mut carry;
+        (digits[0], carry) = digits[0].overflowing_add(u64::from(grows) << unused);
+        for digit in &mut digits[1..] {
+            (*digit, carry) = digit.overflowing_add(carry.into());
+        }
+        if carry {
+            digits[N - 1] = 1 << 63;
+            exponent += 1;
+        }
+        let direction = if is_exact { Equal } else { direction(grows, is_negative) };
+        if let Digits::Here(count, all) = &mut out.digits {
+            *count = N as u8;
+            all[..N].copy_from_slice(&digits);
+        } else {
+            let mut all = [0; INLINE];
+            all[..N].copy_from_slice(&digits);
+            out.digits = Digits::Here(N as u8, all);
+        }
+        out.kind = Kind::Regular;
+        out.is_negative = is_negative;
+        out.precision = self.precision;
+        out.exponent = exponent;
+        self.check_range(out, direction)
+    }
+}
+
+/// The sum of two regular numbers of one digit. It is the most common one, and this takes less time than
+/// [`add`].
+#[inline(never)]
+pub(crate) fn add_one(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    b_is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (Some(&[x]), Some(&[y])) = (digits_of::<1>(a), digits_of::<1>(b)) else {
+        return crate::add::add_any(out, a, b, b_is_negative, c);
+    };
+    // The larger one comes first. Which one that is can't be predicted, so there is no branch.
+    let gap = a.exponent.wrapping_sub(b.exponent);
+    let is_first = gap > 0 || gap == 0 && x >= y;
+    let (high, low) = select_unpredictable(is_first, (x, y), (y, x));
+    let is_negative = select_unpredictable(is_first, a.is_negative, b_is_negative);
+    let mut exponent = select_unpredictable(is_first, a.exponent, b.exponent);
+    let gap = gap.unsigned_abs();
+    if gap >= 64 {
+        return crate::add::add_any(out, a, b, b_is_negative, c);
+    }
+    let (low, below) = (low >> gap, low << 1 << (63 - gap));
+    let (digit, next) = if a.is_negative == b_is_negative {
+        let (sum, carry) = high.overflowing_add(low);
+        // A carry moves everything down by one bit. The one that falls off still counts as "not zero".
+        let carry = u32::from(carry);
+        let next = shift_down(sum, below, carry) | below & u64::from(carry);
+        exponent += i64::from(carry);
+        (sum >> carry | u64::from(carry) << 63, next)
+    } else {
+        let (next, borrow) = 0u64.overflowing_sub(below);
+        let rest = high - low - u64::from(borrow);
+        let shift = rest.leading_zeros();
+        if shift == 64 {
+            return crate::add::add_any(out, a, b, b_is_negative, c);
+        }
+        exponent -= i64::from(shift);
+        (shift_up(rest, next, shift), next << shift)
+    };
+    c.finish_short(out, Long { is_negative, exponent, digits: [digit], next, is_more: false })
+}
+
+/// The sum of two regular numbers, where the second one has the sign `b_is_negative`.
+#[inline(never)]
+pub(crate) fn add<const N: usize>(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    b_is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (Some(mut x), Some(mut y)) = (digits_of::<N>(a), digits_of::<N>(b)) else {
+        return crate::add::add_any(out, a, b, b_is_negative, c);
+    };
+    let (mut exponent, mut gap) = (a.exponent, a.exponent.wrapping_sub(b.exponent));
+    let mut is_negative = a.is_negative;
+    let is_sum = a.is_negative == b_is_negative;
+    // The larger one comes first. With equal exponents their digits decide.
+    if gap < 0 || gap == 0 && !is_sum && is_below(x, y) {
+        (x, y) = (y, x);
+        (exponent, gap, is_negative) = (b.exponent, -gap, b_is_negative);
+    }
+    if gap >= 64 {
+        return crate::add::add_any(out, a, b, b_is_negative, c);
+    }
+    // The second one moves down by less than one digit, and fills one more below.
+    let gap = gap as u32;
+    let mut low = shift_down(y[0], 0, gap);
+    let mut digits = [0; N];
+    if is_sum {
+        let mut carry = false;
+        for i in 0..N {
+            let above = if i + 1 < N { y[i + 1] } else { 0 };
+            (digits[i], carry) = x[i].carrying_add(shift_down(above, y[i], gap), carry);
+        }
+        let mut is_more = false;
+        if carry {
+            is_more = low & 1 == 1;
+            low = low >> 1 | digits[0] << 63;
+            for i in 0..N {
+                let above = if i + 1 < N { digits[i + 1] } else { 1 };
+                digits[i] = digits[i] >> 1 | above << 63;
+            }
+            exponent += 1;
+        }
+        return c.finish_short(out, Long { is_negative, exponent, digits, next: low, is_more });
+    }
+    let mut borrow;
+    (low, borrow) = 0u64.overflowing_sub(low);
+    for i in 0..N {
+        let above = if i + 1 < N { y[i + 1] } else { 0 };
+        (digits[i], borrow) = x[i].borrowing_sub(shift_down(above, y[i], gap), borrow);
+    }
+    let shift = digits[N - 1].leading_zeros();
+    if shift == 64 {
+        return crate::add::add_any(out, a, b, b_is_negative, c);
+    }
+    for i in (1..N).rev() {
+        digits[i] = shift_up(digits[i], digits[i - 1], shift);
+    }
+    digits[0] = shift_up(digits[0], low, shift);
+    let next = low << shift;
+    exponent -= i64::from(shift);
+    c.finish_short(out, Long { is_negative, exponent, digits, next, is_more: false })
+}
+
+/// The lower digit of a pair that was moved down by less than 64 bits.
+#[inline(always)]
+fn shift_down(high: u64, low: u64, shift: u32) -> u64 {
+    low >> (shift & 63) | high << 1 << (!shift & 63)
+}
+
+/// The higher digit of a pair that was moved up by less than 64 bits.
+#[inline(always)]
+fn shift_up(high: u64, low: u64, shift: u32) -> u64 {
+    high << (shift & 63) | low >> 1 >> (!shift & 63)
+}
+
+#[inline(always)]
+fn is_below<const N: usize>(x: &[u64; N], y: &[u64; N]) -> bool {
+    let mut borrow = false;
+    for i in 0..N {
+        (_, borrow) = x[i].borrowing_sub(y[i], borrow);
+    }
+    borrow
+}
+
+/// The product of two regular numbers.
+#[inline(never)]
+pub(crate) fn multiply<const N: usize>(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    c: &mut Context,
+) -> Result<Ordering> {
+    let (Some(x), Some(y)) = (digits_of::<N>(a), digits_of::<N>(b)) else {
+        return crate::multiply::multiply_any(out, a, b, c);
+    };
+    let mut product = [[0u64; N]; 2];
+    let all = product.as_flattened_mut();
+    for i in 0..N {
+        let mut carry = 0;
+        for j in 0..N {
+            (all[i + j], carry) = x[j].carrying_mul_add(y[i], all[i + j], carry);
+        }
+        all[i + N] = carry;
+    }
+    let is_more = all[..N - 1].iter().fold(0, |any, &digit| any | digit) != 0;
+    let [low, mut digits] = product;
+    let mut next = low[N - 1];
+    // The product of two fractions from 1/2 to 1 is at least 1/4.
+    let shift = digits[N - 1].leading_zeros() & 1;
+    for i in (1..N).rev() {
+        digits[i] = shift_up(digits[i], digits[i - 1], shift);
+    }
+    digits[0] = shift_up(digits[0], next, shift);
+    let below = if N > 1 { low[N.saturating_sub(2)] } else { 0 };
+    next = shift_up(next, below, shift);
+    let exponent = a.exponent + b.exponent - i64::from(shift);
+    let is_negative = a.is_negative != b.is_negative;
+    c.finish_short(out, Long { is_negative, exponent, digits, next, is_more })
+}
+
+/// Calls a function of this module for the number of digits that the result has, or another one if that is
+/// too large.
+macro_rules! with_count {
+    ($c:expr, $function:ident($($argument:expr),*), $other:expr) => {
+        match $c.precision {
+            // A precision of 0 is refused by the general code.
+            1..=64 => crate::short::$function::<1>($($argument),*),
+            65..=128 => crate::short::$function::<2>($($argument),*),
+            129..=192 => crate::short::$function::<3>($($argument),*),
+            193..=256 => crate::short::$function::<4>($($argument),*),
+            _ => $other,
+        }
+    };
+}
+pub(crate) use with_count;

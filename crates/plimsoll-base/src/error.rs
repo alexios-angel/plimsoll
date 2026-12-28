@@ -16,12 +16,14 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// let error = Error::Stopped(plimsoll_base::Stop::Time);
 /// assert_eq!(error.to_string(), "the time limit was reached");
 /// ```
+///
+/// It is small, because every operation gives back room for one.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
     /// An argument makes no sense here. The text says why.
-    Invalid(String),
+    Invalid(Box<String>),
     /// Plimsoll can't do this yet. The text names what is missing.
-    Unsupported(String),
+    Unsupported(Box<String>),
     /// A limit was reached, or somebody asked to stop.
     Stopped(Stop),
 }
@@ -34,7 +36,7 @@ impl Error {
     /// assert_eq!(Error::invalid("a precision can't be 0").to_string(), "a precision can't be 0");
     /// ```
     pub fn invalid(why: impl Into<String>) -> Error {
-        Error::Invalid(why.into())
+        Error::Invalid(Box::new(why.into()))
     }
 
     /// A feature that is missing, by its name.
@@ -45,7 +47,7 @@ impl Error {
     /// assert_eq!(error.to_string(), "not supported: faithful rounding");
     /// ```
     pub fn unsupported(what: impl Into<String>) -> Error {
-        Error::Unsupported(what.into())
+        Error::Unsupported(Box::new(what.into()))
     }
 }
 

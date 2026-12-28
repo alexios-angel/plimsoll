@@ -3,6 +3,7 @@
 use crate::context::Context;
 use crate::float::{Float, Kind, Part, digits_for};
 use crate::round::Raw;
+use crate::short::with_count;
 use plimsoll_base::Result;
 use plimsoll_digits::{add_one, add_to as add_digits, shift_left, subtract_from, subtract_one};
 use std::cmp::Ordering::{self, Equal, Less};
@@ -67,6 +68,22 @@ pub fn sub_to(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<
 /// `a + b`, where `b` gets another sign.
 #[inline(always)]
 fn signed_sum(
+    out: &mut Float,
+    a: &Float,
+    b: &Float,
+    is_negative: bool,
+    c: &mut Context,
+) -> Result<Ordering> {
+    // The general code refuses a precision of 0.
+    if (1..=64).contains(&c.precision) {
+        return crate::short::add_one(out, a, b, is_negative, c);
+    }
+    with_count!(c, add(out, a, b, is_negative, c), add_any(out, a, b, is_negative, c))
+}
+
+/// The sum of two numbers of any kind and length.
+#[inline(never)]
+pub(crate) fn add_any(
     out: &mut Float,
     a: &Float,
     b: &Float,

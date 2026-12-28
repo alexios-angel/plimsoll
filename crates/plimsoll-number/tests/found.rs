@@ -28,3 +28,18 @@ fn zero_and_a_fraction() {
     let (x, _) = add_fraction(&Float::zero(true), &third, &mut c).unwrap();
     assert_eq!(x.to_f64(Round::Nearest), 1.0 / 3.0);
 }
+
+/// The precision of a context is a public field, so someone can set it to 0 after the context was made. No
+/// comparison found this one: the short path for sums let it through.
+#[test]
+fn a_precision_of_zero_is_refused() {
+    let mut c = Context::new(53).unwrap();
+    c.precision = 0;
+    let one = Float::from(1);
+    assert!(add(&one, &one, &mut c).is_err());
+    assert!(sub(&one, &Float::from(3), &mut c).is_err());
+    assert!(mul(&one, &one, &mut c).is_err());
+    assert!(div(&one, &Float::from(3), &mut c).is_err());
+    assert!(sqrt(&Float::from(2), &mut c).is_err());
+    assert!(rec_sqrt(&Float::from(2), &mut c).is_err());
+}
