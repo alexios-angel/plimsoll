@@ -2,7 +2,7 @@
 //! numbers or extremely close to one of those, or at the end of the exponent range.
 
 use crate::Question;
-use crate::operations::{OPERATIONS, Shape};
+use crate::operations::{OPERATIONS, Shape, given, hex};
 use plimsoll_base::Random;
 use plimsoll_number::*;
 
@@ -14,7 +14,7 @@ pub struct Made {
     pub is_hard: bool,
 }
 
-/// Numbers in the questions have at most so many bits, except for a few.
+/// Numbers in the questions have at most this many bits, except for a few.
 const MOST_BITS: usize = 1000;
 
 fn one_in(random: &mut Random, count: usize) -> bool {
@@ -76,15 +76,19 @@ fn number(random: &mut Random) -> Float {
 fn target(random: &mut Random, bits: u64) -> Float {
     let longer = bits + random.below(3) as u64 % 2;
     let x = regular(random, longer);
-    if one_in(random, 2) {
+    if one_in(random, 2) || x.min_precision() == longer {
         return x;
     }
     // Setting the last bit makes sure that it is halfway.
-    let last =
-        done(Float::from_digits(x.is_negative(), &[1], x.exponent().unwrap_or(0) - longer as i64));
-    let c = &mut wide(longer + 1);
-    let odd = done(add(&done(scale(&x, -1, c)).0, &last, c)).0;
-    done(round(&odd, &mut wide(longer))).0
+    let place = x.exponent().unwrap_or(0) - longer as i64;
+    let last = done(Float::from_digits(x.is_negative(), &[1], place));
+    done(add(&x, &last, &mut wide(longer))).0
+}
+
+/// A single bit with any sign, this far behind the first bit of x.
+fn hair(random: &mut Random, x: &Float, distance: u64) -> Float {
+    let place = x.exponent().unwrap_or(0) - distance as i64;
+    done(Float::from_digits(one_in(random, 2), &[1], place))
 }
 
 /// Such a number, or one that is only a hair away.
@@ -94,18 +98,25 @@ fn near(random: &mut Random, bits: u64) -> Float {
         return x;
     }
     let most = if one_in(random, 8) { 2000 } else { 140 };
-    let distance = bits as i64 + 1 + random.below(most) as i64;
-    let hair =
-        done(Float::from_digits(one_in(random, 2), &[1], x.exponent().unwrap_or(0) - distance));
-    done(add(&x, &hair, &mut wide(bits + distance as u64 + 3))).0
+    let distance = bits + 1 + random.below(most) as u64;
+    let hair = hair(random, &x, distance);
+    done(add(&x, &hair, &mut wide(bits + distance + 3))).0
 }
 
+/// The same number with more bits, or one that differs only behind its last bit.
+fn beside(random: &mut Random, x: &Float) -> Float {
+    let longer = x.precision() + random.below(100) as u64;
+    if one_in(random, 2) || !x.is_regular() {
+        return done(round(x, &mut wide(longer))).0;
+    }
+    let hair = hair(random, x, longer);
+    long(x, &hair, add)
+}
+
+type Step = fn(&Float, &Float, &mut Context) -> Result<(Float, std::cmp::Ordering)>;
+
 /// An operation that has as many digits as its exact result needs, but not more than some limit.
-fn long(
-    a: &Float,
-    b: &Float,
-    operation: fn(&Float, &Float, &mut Context) -> Result<(Float, std::cmp::Ordering)>,
-) -> Float {
+fn long(a: &Float, b: &Float, operation: Step) -> Float {
     let c = &mut wide(a.precision() + b.precision() + 6000);
     let (x, _) = done(operation(a, b, c));
     let bits = x.min_precision().max(1);
@@ -139,7 +150,8 @@ fn hard_operands(random: &mut Random, name: &str, count: usize, bits: u64) -> Ve
             vec![cut(random, b, 2 * bits), a]
         }
         ("sqr", 1) => {
-            let root = done(sqrt(&goal.clone().with_plus(), &mut wide(bits + 100))).0;
+            let goal = done(abs(&goal, &mut wide(goal.precision()))).0;
+            let root = done(sqrt(&goal, &mut wide(bits + 100))).0;
             vec![cut(random, root, bits)]
         }
         ("sqrt", 1) => vec![long(&goal, &goal, mul)],
@@ -149,8 +161,16 @@ fn hard_operands(random: &mut Random, name: &str, count: usize, bits: u64) -> Ve
             vec![cut(random, x, bits)]
         }
         ("hypot", 2) if one_in(random, 2) => {
-            let [three, four] = [3, 4].map(|n| long(&goal, &Float::from(n), mul));
-            vec![three, four]
+            // 3, 4 and 5 times a number that is three bits shorter.
+            let unit = near(random, bits.saturating_sub(3).max(1));
+            [3, 4].map(|n| long(&unit, &Float::from(n), mul)).into()
+        }
+        ("hypot", 2) => {
+            // The other number is so small that the result lies just above the goal.
+            let distance = (bits / 2) as i64 + 2 + random.below(100) as i64;
+            let shift = goal.exponent().unwrap_or(0) - a.exponent().unwrap_or(0) - distance;
+            let small = done(scale(&a, shift, &mut wide(a.precision()))).0;
+            vec![goal, small]
         }
         ("fma" | "fms", 3) => {
             let b = short(random, bits);
@@ -171,29 +191,107 @@ fn hard_operands(random: &mut Random, name: &str, count: usize, bits: u64) -> Ve
             vec![a, b, d, e]
         }
         ("fmod" | "remainder" | "fmodquo" | "remquo", 2) => {
-            // A whole multiple of a, or half of one more, and a little beside it.
-            let times = Float::from(random.below(1000) as u64);
-            let half = done(Float::from_digits(false, &[random.below(4) as u64], -1)).with_plus();
-            let multiple = long(&a, &long(&times, &half, add), mul);
-            let hair = scale(&goal, a.exponent().unwrap_or(0) - 100, &mut wide(goal.precision()));
-            vec![if one_in(random, 2) { multiple } else { long(&multiple, &done(hair).0, add) }, a]
+            vec![near_multiple(random, &a, &goal), a]
         }
-        (_, 2) => {
-            // For comparisons: equal numbers of different precisions, or nearly equal ones.
-            let hair = long(&goal, &a, sub);
-            let bits = goal.precision() + random.below(100) as u64;
-            let same = done(round(&goal, &mut wide(bits))).0;
-            vec![
-                if one_in(random, 2) {
-                    same
-                } else {
-                    long(&goal, &long(&hair, &Float::from(0.0), mul), add)
-                },
-                goal,
-            ]
-        }
+        // For comparisons: equal numbers of different precisions, or nearly equal ones.
+        (_, 2) => vec![beside(random, &goal), goal],
         (_, count) => (0..count).map(|_| near(random, bits)).collect(),
     }
+}
+
+/// A whole multiple of a, or half of one more, and perhaps a little beside it.
+fn near_multiple(random: &mut Random, a: &Float, goal: &Float) -> Float {
+    let times = Float::from(random.below(1000) as u64);
+    let half = done(Float::from_digits(false, &[random.below(4) as u64], -1));
+    let multiple = long(a, &long(&times, &half, add), mul);
+    if one_in(random, 2) {
+        return multiple;
+    }
+    let hair = scale(goal, a.exponent().unwrap_or(0) - 100, &mut wide(goal.precision()));
+    long(&multiple, &done(hair).0, add)
+}
+
+/// The operand that brings the result to a goal or close to it, if the other operand is there already.
+fn partner(random: &mut Random, question: &Question) -> Float {
+    let (name, bits) = (OPERATIONS[question.operation].name, question.precision);
+    let is_sum = name.contains("add") || name.contains("sub");
+    let goal = near(random, bits);
+    // This is how far behind the first bit of the result a fraction is cut off, because it has no end.
+    let distance = bits + 1 + random.below(200) as u64;
+    let other = done(given(question, if is_sum { 5000 } else { distance }));
+    let (a, b, step): (_, _, Step) = match name {
+        "add_ui" | "add_si" | "add_d" | "add_q" => (&goal, &other, sub),
+        "sub_ui" | "sub_si" | "sub_d" | "sub_q" => (&goal, &other, add),
+        "ui_sub" | "si_sub" | "d_sub" => (&other, &goal, sub),
+        "mul_ui" | "mul_si" | "mul_d" | "mul_q" => (&goal, &other, div),
+        "div_ui" | "div_si" | "div_d" | "div_q" => (&goal, &other, mul),
+        "ui_div" | "si_div" | "d_div" => (&other, &goal, div),
+        "fmod_ui" => return near_multiple(random, &other, &goal),
+        _ if name.starts_with("cmp") => return beside(random, &other),
+        // What is left changes only the sign or the exponent.
+        _ => return goal,
+    };
+    let x = long(a, b, step);
+    let Some(exponent) = x.exponent() else { return goal };
+    if !is_sum {
+        return cut(random, x, bits);
+    }
+    let longer = exponent - goal.exponent().unwrap_or(0) + distance as i64;
+    if name.ends_with('q') && longer > 0 { done(round(&x, &mut wide(longer as u64))).0 } else { x }
+}
+
+/// A whole number of up to 63 bits that starts like a hard number. For a root, it is the square of one, or beside it.
+fn hard_integer(random: &mut Random, name: &str, bits: u64) -> i64 {
+    let size = if name == "sqrt_ui" { 32 } else { 63 };
+    let x = near(random, bits.min(size - 1));
+    let c = &mut wide(x.precision());
+    c.rounding = Round::Zero;
+    let whole = done(scale(&x, size as i64 - x.exponent().unwrap_or(0), c)).0;
+    let whole = to_i64(&whole, c);
+    if name != "sqrt_ui" {
+        return whole;
+    }
+    // The root of k * k + 1 begins with 64 bits of k. For a longer result, that isn't close enough.
+    let square = whole.unsigned_abs().pow(2);
+    let step = if bits > 30 { 0 } else { random.below(3) as i64 - 1 };
+    square.wrapping_add_signed(step) as i64
+}
+
+fn whole_hex(x: &Float) -> String {
+    let ((is_negative, digits), _) = done(to_integer(x, &mut wide(1)));
+    hex(is_negative, &digits)
+}
+
+/// The digits of a hard number without its exponent, as a whole number.
+fn hard_whole(random: &mut Random, bits: u64) -> Float {
+    let x = near(random, bits);
+    let shift = x.precision() as i64 - x.exponent().unwrap_or(0);
+    done(scale(&x, shift, &mut wide(x.precision()))).0
+}
+
+/// A fraction that is a hard number, or that differs from one by 1 above the line.
+fn hard_fraction(random: &mut Random, bits: u64) -> String {
+    let below = Float::from(random.word() >> random.below(64) | 1);
+    let above = long(&hard_whole(random, bits), &below, mul);
+    let above = long(&above, &Float::from(random.below(3) as i64 - 1), add);
+    format!("{}/{}", whole_hex(&above), whole_hex(&below))
+}
+
+/// A number that takes exactly so many digits to a base, or one half more in the last place, or that is close to one of
+/// these.
+fn near_text(random: &mut Random, base: i64, count: i64, bits: u64) -> Float {
+    let size = (count as f64 * (base as f64).log2()).max(1.0) as u64;
+    let x = regular(random, size);
+    let whole = done(scale(&x, size as i64 - x.exponent().unwrap_or(0), &mut wide(size))).0;
+    let half = Float::from_digits(whole.is_negative(), &[random.below(2) as u64], -1);
+    let x = long(&whole, &done(half), add);
+    let power = Float::from((base as u64).pow(random.below(11) as u32));
+    let x = match random.below(4) {
+        0 => cut(random, long(&x, &power, div), bits),
+        1 => long(&x, &power, mul),
+        _ => x,
+    };
+    beside(random, &x)
 }
 
 /// A number near a whole one, or near one and a half more.
@@ -210,16 +308,6 @@ fn near_whole(random: &mut Random) -> Float {
     if x.is_zero() { hair } else { x }
 }
 
-trait Plus {
-    fn with_plus(self) -> Self;
-}
-
-impl Plus for Float {
-    fn with_plus(self) -> Float {
-        if self.is_negative() { self.negated() } else { self }
-    }
-}
-
 fn list(random: &mut Random, bits: u64, is_hard: bool, is_dot: bool) -> Vec<Float> {
     let most = if one_in(random, 20) { 100 } else { 8 };
     let count = random.below(most);
@@ -230,19 +318,20 @@ fn list(random: &mut Random, bits: u64, is_hard: bool, is_dot: bool) -> Vec<Floa
         }
         return first;
     }
-    // All cancel each other, except for the number at the end.
+    // All cancel each other, except for the number or the product at the end.
     first.retain(Float::is_regular);
-    let goal = near(random, bits);
     let others: Vec<Float> = first.iter().map(|x| x.clone().negated()).collect();
     first.extend(others);
-    first.push(goal);
-    let place = random.below(first.len());
-    let last = first.len() - 1;
+    let mut second = vec![short(random, 100); first.len()];
+    let goal = near(random, bits);
+    let factor = short(random, bits);
+    first.push(if is_dot { cut(random, long(&goal, &factor, div), bits) } else { goal });
+    second.push(factor);
+    let (place, last) = (random.below(first.len()), first.len() - 1);
     first.swap(place, last);
+    second.swap(place, last);
     if is_dot {
-        let factor = short(random, 100);
-        let count = first.len();
-        first.extend(vec![factor; count]);
+        first.extend(second);
     }
     first
 }
@@ -257,13 +346,20 @@ fn small_integer(random: &mut Random) -> i64 {
 }
 
 fn double(random: &mut Random) -> i64 {
-    let bits = match random.below(6) {
+    let x = match random.below(6) {
         0 => small_integer(random) as f64,
         1 => f64::from_bits(random.word() >> random.below(64)),
         2 => [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MAX][random.below(6)],
         _ => f64::from_bits(random.word()),
     };
-    bits.to_bits() as i64
+    x.to_bits() as i64
+}
+
+/// A double that is neither zero nor infinite nor NaN.
+fn regular_double(random: &mut Random) -> i64 {
+    let x = (random.word() >> random.below(64) | 1) as i64;
+    let power = 2f64.powi(random.below(200) as i32 - 100);
+    (x as f64 * power).to_bits() as i64
 }
 
 fn long_integer(random: &mut Random) -> String {
@@ -337,8 +433,12 @@ pub fn make(random: &mut Random, operation: usize) -> Made {
         floats: Vec::new(),
         text: String::new(),
     };
-    let bits = question.precision;
-    let one = |random: &mut Random| if is_hard { near(random, bits) } else { number(random) };
+    // The precision of the result.
+    let bits = match what.name {
+        "get_d" | "get_d_2exp" => 53,
+        "get_flt" => 24,
+        _ => question.precision,
+    };
     match what.shape {
         Shape::Floats(_)
             if is_hard && matches!(what.area, "round to whole numbers" | "whole numbers") =>
@@ -349,32 +449,45 @@ pub fn make(random: &mut Random, operation: usize) -> Made {
             question.floats = hard_operands(random, what.name, count, bits);
         }
         Shape::Floats(count) => question.floats = (0..count).map(|_| number(random)).collect(),
-        Shape::WithInteger | Shape::ToText => question.floats = vec![one(random)],
-        Shape::WithDouble | Shape::Double => {
-            question.integers[0] = double(random);
-            if what.shape == Shape::WithDouble {
-                question.floats = vec![one(random)];
+        Shape::WithInteger | Shape::WithDouble | Shape::WithFraction => {
+            if what.shape == Shape::WithFraction {
+                question.text = a_fraction(random);
+            } else if what.shape == Shape::WithDouble {
+                question.integers[0] =
+                    if is_hard { regular_double(random) } else { double(random) };
             }
+            let x = if is_hard { partner(random, &question) } else { number(random) };
+            question.floats = vec![x];
         }
-        Shape::Integers | Shape::LongInteger => question.text = long_integer(random),
+        Shape::Double if is_hard => {
+            let x = near(random, bits).to_f64(Round::Nearest);
+            question.integers[0] = x.to_bits() as i64;
+        }
+        Shape::Double => question.integers[0] = double(random),
+        Shape::Integers if is_hard => {
+            question.integers[0] = hard_integer(random, what.name, bits);
+        }
+        Shape::Integers => {}
+        Shape::LongInteger if is_hard => question.text = whole_hex(&hard_whole(random, bits)),
+        Shape::LongInteger => question.text = long_integer(random),
         Shape::List => question.floats = list(random, bits, is_hard, false),
         Shape::Lists => question.floats = list(random, bits, is_hard, true),
+        Shape::Fraction if is_hard => question.text = hard_fraction(random, bits),
         Shape::Fraction => question.text = a_fraction(random),
-        Shape::WithFraction => {
-            question.floats = vec![one(random)];
-            question.text = a_fraction(random);
+        Shape::ToText => {
+            // MPFR wants two digits at least for some bases, and 0 stands for as many as are needed.
+            let base = if one_in(random, 2) { 10 } else { 2 + random.below(61) as i64 };
+            let count = [0, 1 + random.below(40) as i64][random.below(2)];
+            question.integers = [base, count];
+            question.floats = vec![match is_hard {
+                true if count > 0 => near_text(random, base, count, bits),
+                true => near(random, bits),
+                false => number(random),
+            }];
         }
         Shape::Text => {
             let (base, text) = a_text(random, bits, is_hard);
             (question.integers[0], question.text) = (base, text);
-        }
-    }
-    if what.shape == Shape::ToText {
-        // MPFR wants two digits at least for some bases, and 0 stands for as many as are needed.
-        question.integers =
-            [2 + random.below(61) as i64, [0, 1 + random.below(40) as i64][random.below(2)]];
-        if one_in(random, 2) {
-            question.integers[0] = 10;
         }
     }
     if what.name == "set_z_2exp" {

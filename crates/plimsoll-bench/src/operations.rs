@@ -5,10 +5,10 @@ use plimsoll_number::Whole::{By, HalfAway};
 use plimsoll_number::*;
 use std::cmp::Ordering;
 
-/// How the operands have to look, so that questions can be made.
+/// What operands a function takes, so that questions can be made.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
-    /// So many numbers.
+    /// This many numbers.
     Floats(usize),
     /// One number and two whole ones.
     WithInteger,
@@ -24,9 +24,9 @@ pub enum Shape {
     Lists,
     /// A long whole number to the base 16, and an exponent.
     LongInteger,
-    /// Two of them with a slash, or a number and such a fraction.
+    /// Two of them with a slash.
     Fraction,
-    /// A number and a fraction.
+    /// A number and such a fraction.
     WithFraction,
     /// Text, and its base.
     Text,
@@ -66,7 +66,7 @@ fn integer(integer: i64) -> Result<Answer> {
 }
 
 /// The digits of a whole number, the lowest first, to the base 16.
-fn hex(is_negative: bool, digits: &[u64]) -> String {
+pub(crate) fn hex(is_negative: bool, digits: &[u64]) -> String {
     let text: String = digits.iter().rev().map(|digit| format!("{digit:016x}")).collect();
     let text = text.trim_start_matches('0');
     let sign = if is_negative && !text.is_empty() { "-" } else { "" };
@@ -100,6 +100,23 @@ fn double_bits(x: f64) -> i64 {
 
 fn given_double(q: &Question) -> Float {
     Float::from(f64::from_bits(q.integers[0] as u64))
+}
+
+/// The operand that isn't one of our numbers. A fraction is rounded to so many bits.
+pub(crate) fn given(q: &Question, bits: u64) -> Result<Float> {
+    let what = &OPERATIONS[q.operation];
+    let is_unsigned = what.name.contains("ui");
+    match what.shape {
+        Shape::WithFraction => {
+            let (is_negative, above, below) = fraction(&q.text);
+            Ok(from_fraction(is_negative, &above, &below, &mut Context::new(bits)?)?.0)
+        }
+        Shape::WithDouble => Ok(given_double(q)),
+        _ if what.name.ends_with("_2exp") => {
+            power_of_two(q.integers[1], q.integers[0], is_unsigned)
+        }
+        _ => Ok(if is_unsigned { unsigned(q) } else { signed(q) }),
+    }
 }
 
 fn unsigned(q: &Question) -> Float {

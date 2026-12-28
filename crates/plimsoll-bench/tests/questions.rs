@@ -3,7 +3,7 @@
 use plimsoll_base::Random;
 use plimsoll_bench::operations::OPERATIONS;
 use plimsoll_bench::{Answer, Question, faults, hard, wire};
-use plimsoll_number::{Context, ExponentRange, Float, Round, add, round};
+use plimsoll_number::{Context, ExponentRange, Float, Round, round, sub};
 
 fn place(name: &str) -> usize {
     OPERATIONS.iter().position(|what| what.name == name).unwrap()
@@ -111,30 +111,70 @@ fn names_belong_to_their_operations() {
     }
 }
 
-/// Whether a sum is a number of the wanted precision, halfway between two or very close to one of these.
-fn is_hard_sum(question: &Question) -> bool {
-    let sum = |bits| {
-        let c = &mut Context::new(bits).unwrap();
-        add(&question.floats[0], &question.floats[1], c).unwrap()
+/// Whether a result is a number of the wanted precision, halfway between two or very close to one of these. It is
+/// computed twice with more bits.
+fn is_hard(question: &Question) -> bool {
+    let with = |precision| {
+        let range = ExponentRange::WIDEST;
+        let asked = Question { precision, range, rounding: Round::Nearest, ..question.clone() };
+        asked.answer().floats[0].clone()
     };
-    let (near, direction) = sum(question.precision + 1);
-    direction.is_eq() || near == sum(question.precision + 30).0
+    let (near, direction) = with(question.precision + 1);
+    direction == 0 || near == with(question.precision + 30).0
+}
+
+/// Whether a number is hard for a conversion to a type that has so many bits.
+fn is_hard_for(question: &Question, precision: u64) -> bool {
+    is_hard(&Question { operation: place("set"), precision, ..question.clone() })
+}
+
+/// Whether eight more decimal digits are all 0, or 5 and then only 0.
+fn is_hard_text(question: &Question) -> bool {
+    let [base, count] = question.integers;
+    let mut asked = Question { integers: [base, count + 8], ..question.clone() };
+    asked.rounding = Round::Nearest;
+    let digits = asked.answer().text;
+    base != 10 || count == 0 || digits.ends_with("00000000") || digits.ends_with("50000000")
+}
+
+/// Whether two numbers are equal, or the longer one differs from the shorter one only behind its last bit.
+fn is_hard_pair(question: &Question) -> bool {
+    let [x, y] = question.floats.as_slice() else { return false };
+    let bits = x.precision().min(y.precision());
+    let (gap, _) = sub(x, y, &mut Context::new(1).unwrap()).unwrap();
+    let Some((gap, first)) = gap.exponent().zip(y.exponent()) else { return x == y };
+    gap <= first - bits as i64 + 1
 }
 
 #[test]
 fn hard_questions_are_hard() {
     let mut random = Random::new(1);
-    let (mut hard, mut close) = (0, 0);
-    for _ in 0..3000 {
-        let made = hard::make(&mut random, place("add"));
-        if made.is_hard && made.question.floats.iter().all(Float::is_regular) {
-            hard += 1;
-            close += usize::from(is_hard_sum(&made.question));
+    let mut easy = Vec::new();
+    for (i, what) in OPERATIONS.iter().enumerate() {
+        let measure = match (what.area, what.name) {
+            (_, "get_d" | "get_d_2exp") => |question: &Question| is_hard_for(question, 53),
+            (_, "get_flt") => |question: &Question| is_hard_for(question, 24),
+            (_, "get_str") => is_hard_text,
+            (_, "cmp" | "less_p" | "min" | "nexttoward") => is_hard_pair,
+            // These have no result that is rounded, or are hard in another way.
+            ("compare" | "remainders" | "round to whole numbers" | "text", _) => continue,
+            (_, "min_prec" | "check_range" | "subnormalize" | "cmp_q") => continue,
+            (_, name) if ["get", "fits", "next"].iter().any(|word| name.starts_with(word)) => {
+                continue;
+            }
+            _ => is_hard,
+        };
+        let made = (0..900).map(|_| hard::make(&mut random, i)).filter(|made| made.is_hard);
+        let made: Vec<Question> = made.map(|made| made.question).collect();
+        let (hard, close) = (made.len(), made.iter().filter(|question| measure(question)).count());
+        println!("{}: {close} of {hard} are hard", what.name);
+        assert!((230..370).contains(&hard), "{hard} of 900 for {} should be hard", what.name);
+        // Up to a third may differ from a hard case in one of the 30 bits that this looks at.
+        if close * 3 < hard * 2 {
+            easy.push(what.name);
         }
     }
-    assert!((800..1200).contains(&hard), "{hard} of 3000 were built to be hard");
-    // About one in seven differs from a hard case in one of the 30 bits that this looks at.
-    assert!(close * 5 > hard * 4, "{close} of {hard} are hard");
+    assert!(easy.is_empty(), "too few are hard for {easy:?}");
 }
 
 /// What MPFR does to the right answer.

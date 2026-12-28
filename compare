@@ -3,7 +3,8 @@
 # requires-python = ">=3.12"
 # ///
 """Asks Plimsoll and MPFR the same random questions, and compares every bit, the direction and the
-flags. One question in three is built to be hard.
+flags. One question in three is built to be hard: the result is exact, halfway between two numbers,
+or extremely close to one of these.
 
 Half of the questions go to the build for new processors and half to the plain one, each to MPFR
 built for the same. A difference is made small and printed.
