@@ -99,7 +99,7 @@ impl Question {
     ///
     /// # Panics
     ///
-    /// If Plimsoll refuses to answer, which it may not do for these questions.
+    /// If Plimsoll refuses to answer, which must not happen for these questions.
     #[must_use]
     pub fn answer(&self) -> Answer {
         let mut c = self.context();

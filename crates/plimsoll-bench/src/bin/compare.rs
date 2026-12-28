@@ -161,12 +161,15 @@ fn run(arguments: &ArgMatches) -> Result<bool, Failure> {
     let seed = *arguments.get_one::<u64>("SEED").ok_or("SEED is missing")?;
     let names = arguments.get_one::<String>("NAMES").ok_or("NAMES is missing")?;
     let command: Vec<String> = arguments.get_many("COMMAND").unwrap_or_default().cloned().collect();
-    let is_chosen = |name: &str| names == "all" || names.split(',').any(|chosen| chosen == name);
-    let chosen: Vec<usize> =
-        (0..OPERATIONS.len()).filter(|&i| is_chosen(OPERATIONS[i].name)).collect();
-    if chosen.is_empty() {
-        return Err("there is no such function".into());
-    }
+    let place = |name: &str| {
+        let found = OPERATIONS.iter().position(|what| what.name == name);
+        found.ok_or_else(|| format!("no function to compare is called {name}"))
+    };
+    let chosen: Vec<usize> = if names == "all" {
+        (0..OPERATIONS.len()).collect()
+    } else {
+        names.split(',').map(place).collect::<Result<_, _>>()?
+    };
     let mut judge = if command.is_empty() { None } else { Some(Judge::new(&command)?) };
     let mut random = Random::new(seed);
     let mut counts: Vec<Count> =

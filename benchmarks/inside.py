@@ -7,6 +7,7 @@ From Sorrel, benchmarks/inside.py (Alexios Angel, 2026, LGPL-3.0-or-later), with
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -25,9 +26,11 @@ def ask(command: list[str], timeout: float) -> dict[str, object]:
         return {"error": "too slow"}
     if done.returncode == NOT_SUPPORTED:
         return {"error": "not supported"}
+    if done.returncode == -signal.SIGKILL:
+        # That is how the container stops what needs too much.
+        return {"error": "out of memory"}
     if done.returncode:
-        # Killed without a word means that the container was out of memory.
-        reason = done.stderr.strip().splitlines()[-1:] or ["out of memory"]
+        reason = done.stderr.strip().splitlines()[-1:] or [f"stopped with code {done.returncode}"]
         return {"error": reason[0]}
     seconds, memory, answer = done.stdout.split()
     return {"seconds": float(seconds), "memory": int(memory), "answer": answer}

@@ -42,9 +42,9 @@ EMULATORS = {
     "riscv64gc-unknown-linux-gnu": "qemu-riscv64 -L /usr/riscv64-linux-gnu",
     "s390x-unknown-linux-gnu": "qemu-s390x -L /usr/s390x-linux-gnu",
 }
-# So many seconds may the tests in one file take. After that they are too slow, and not wrong.
+# The tests in one file may take this many seconds. After that they are too slow, and not wrong.
 PATIENCE = 1800
-# How many random questions, from where the random numbers start, and about which functions.
+# How many random questions, where the random numbers start, and which functions they are about.
 QUESTIONS = ["100000", "1", "all"]
 COMPARE = ["-p", "plimsoll-bench", "--bin", "compare"]
 

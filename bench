@@ -8,6 +8,10 @@ Every benchmark runs in two settings: `best`, with everything that this processo
 `small`, which imitates a cheap machine: code for any x86-64 processor, one thread, and 512 MB.
 Both sides run in the same container, take turns, and the best time counts.
 
+Each area gets the level of its slowest benchmark: `faster` if it takes at least 10% less time than
+the judge, `level` within 10%, `close` up to 1.5 times the time, and `correct` beyond that, because
+then only the results are as good.
+
 The way to measure comes from Sorrel, bench (Alexios Angel, 2026, LGPL-3.0-or-later).
 """
 
@@ -41,6 +45,11 @@ Result = dict[str, dict[str, object]]
 def run(command: list[str], **more: str) -> None:
     """Run a command, and stop when it fails."""
     subprocess.run(command, cwd=ROOT, check=True, env=os.environ | more)
+
+
+def has_adx() -> bool:
+    """Say whether this processor can run the fast build. All that have ADX also have AVX2."""
+    return " adx " in Path("/proc/cpuinfo").read_text()
 
 
 def build(setting: str, chosen: list[questions.Benchmark]) -> None:
@@ -155,6 +164,7 @@ def summary(chosen: list[questions.Benchmark], ratios: list[float | None]) -> No
         print(f"| {area} | {level(numbers)} | {slowest} | {faster} of {len(numbers)} |")
     for group in dict.fromkeys(b.group for b in chosen):
         picked = [(b, x) for b, x in pairs if b.group == group]
+        # In the middle sizes, GMP's machine code sets the pace. The second count leaves them out.
         counts = {
             "all": [x for _, x in picked],
             "without products, division and roots of 1,024 to 65,536 bits": [
@@ -196,18 +206,22 @@ def main() -> None:
     parser.add_argument("--no-build", action="store_true", help="use what is built already")
     options = parser.parse_args()
     names = options.names or [""]
-    chosen = [
-        b
-        for b in questions.BENCHMARKS
-        if any(n in str(b) or n in b.area or n == b.group for n in names)
-    ]
-    if options.list or not chosen:
-        print("\n".join(f"{b.group}: {b.area}: {b}" for b in chosen) or "no such benchmark")
+    fits = {
+        n: [b for b in questions.BENCHMARKS if n in str(b) or n in b.area or n == b.group]
+        for n in names
+    }
+    if unknown := [n for n in names if not fits[n]]:
+        parser.error(f"no benchmark has this in its name: {', '.join(unknown)}")
+    chosen = [b for b in questions.BENCHMARKS if any(b in found for found in fits.values())]
+    if options.list:
+        print("\n".join(f"{b.group}: {b.area}: {b}" for b in chosen))
         return
     if subprocess.run(["podman", "image", "exists", "plimsoll-judges"]).returncode:
         run([str(ROOT / "benchmarks/judges/build")])
     is_right = True
     for setting in [options.setting] if options.setting else ["best", "small"]:
+        if setting == "best" and not has_adx():
+            sys.exit("bench: this processor can't run the setting `best`, which needs AVX2 and ADX")
         if not options.no_build:
             build(setting, chosen)
         if setting == "small":

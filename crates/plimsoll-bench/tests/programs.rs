@@ -54,6 +54,13 @@ fn a_wrong_answer_is_found_and_the_question_made_short() {
     assert_eq!(text.matches("\n    0x.8p1 (1 bits)").count(), 2, "{text}");
 }
 
+#[test]
+fn an_unknown_function_is_named() {
+    let output = run(COMPARE, &["5", "1", "add,frobnicate"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("frobnicate"), "{output:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_judge_that_stops_is_no_agreement() {

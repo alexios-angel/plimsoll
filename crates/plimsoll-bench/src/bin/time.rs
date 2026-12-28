@@ -193,7 +193,7 @@ fn random_integer(random: &mut Random, bits: u64) -> Vec<u64> {
     digits
 }
 
-/// The first `bits` bits of a number are cut off at the bottom.
+/// The number without its lowest `bits` bits.
 fn shifted_down(digits: &[u64], bits: u64) -> Vec<u64> {
     let (skip, shift) = ((bits / 64) as usize, bits % 64);
     let high = |i: usize| {
