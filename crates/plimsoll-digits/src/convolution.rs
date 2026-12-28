@@ -68,7 +68,13 @@ impl Shape {
     }
 
     /// Puts the values of a number behind those that are there. `room` has 8 sections.
-    fn load(&self, values: &mut Vec<Four>, digits: &[u64], room: &mut [u64]) {
+    fn load(
+        &self,
+        values: &mut Vec<Four>,
+        digits: &[u64],
+        room: &mut [u64],
+        limits: &Limits,
+    ) -> Result<()> {
         let start = values.len();
         let half = 4 * self.section;
         let used = if digits.len() > half { 2 * half } else { half };
@@ -78,12 +84,14 @@ impl Shape {
         let carry = self.add_halves(&mut room[..used]);
         let mut fields = [[0.0; 4]; 64];
         for first in (0..self.fours).step_by(64) {
+            check_sometimes(first, limits)?;
             for &x in self.cut(&room[..half], first, &mut fields) {
                 values.push(combine(x));
             }
         }
         if used > half {
             for first in (0..self.fours).step_by(64) {
+                check_sometimes(first, limits)?;
                 let fields = self.cut(&room[half..used], first, &mut fields);
                 for (value, &x) in values[start + first..].iter_mut().zip(fields) {
                     *value = value.add(combine(x).times_i());
@@ -93,6 +101,7 @@ impl Shape {
             // Coefficient n is 1, which is an imaginary 1 at place 0.
             values[start].im = values[start].im.map(|x| x + 1.0);
         }
+        Ok(())
     }
 
     /// Adds half of 2^width at every place. Whoever subtracts it again after cutting the number gets coefficients of
@@ -148,7 +157,7 @@ impl Shape {
     }
 
     /// Undoes the first step, and puts the coefficients together. `out` has 8 sections. What goes above them comes back.
-    fn store(&self, values: &[Four], out: &mut [u64]) -> i64 {
+    fn store(&self, values: &[Four], out: &mut [u64], limits: &Limits) -> Result<i64> {
         let width = self.width;
         // Adding this rounds a value to a whole number, after the factor that the transform left. The number is then in
         // the lower bits, plus 2^51. That is a multiple of 2^width, so it doesn't change what is cut off, only the carry.
@@ -160,6 +169,7 @@ impl Shape {
         let mut rows = [[0; 8]; 18];
         let mut sum = [PLUS; 8];
         for (block, values) in values.chunks(64).enumerate() {
+            check_sometimes(64 * block, limits)?;
             for (words, value) in words.iter_mut().zip(values) {
                 let x = separate(value);
                 *words = from_fn(|i| {
@@ -193,8 +203,14 @@ impl Shape {
             let out = &mut out[i * self.section..];
             above += if out.is_empty() { carry } else { add_signed(out, carry) };
         }
-        above
+        Ok(above)
     }
+}
+
+/// Looks at the limits once in 4096 values, which take some ten microseconds.
+#[inline]
+fn check_sometimes(place: usize, limits: &Limits) -> Result<()> {
+    if place.is_multiple_of(4096) { limits.check() } else { Ok(()) }
 }
 
 /// Adds a small number of any sign. The carry comes back.
@@ -254,7 +270,7 @@ pub(crate) fn multiply_digits(
     }
     let Factor { shape, roots, values, digits, .. } = &mut factor;
     shape.convolve(roots, values, Other::Same, limits)?;
-    let above = shape.store(values, digits);
+    let above = shape.store(values, digits, limits)?;
     finish(digits, above);
     out.copy_from_slice(&digits[..out.len()]);
     Ok(())
@@ -281,7 +297,7 @@ impl<'a> Factor<'a> {
         let shape = Shape::new(digits)?;
         let mut digits = limits.zeros(8 * shape.section)?;
         let mut values = limits.list(shape.fours)?;
-        shape.load(&mut values, number, &mut digits);
+        shape.load(&mut values, number, &mut digits, limits)?;
         Ok(Factor {
             shape,
             roots: Roots::new(shape.blocks, limits)?,
@@ -300,12 +316,12 @@ impl<'a> Factor<'a> {
             self.others = self.limits.list(self.shape.fours)?;
         }
         self.others.clear();
-        self.shape.load(&mut self.others, a, &mut self.digits);
+        self.shape.load(&mut self.others, a, &mut self.digits, self.limits)?;
         let values = &mut self.values;
         let y = if self.is_transformed { Other::Ready(values) } else { Other::New(values) };
         self.shape.convolve(&self.roots, &mut self.others, y, self.limits)?;
         self.is_transformed = true;
-        Ok(self.shape.store(&self.others, &mut self.digits))
+        self.shape.store(&self.others, &mut self.digits, self.limits)
     }
 
     /// The product with `a`, which has room in `out`.
@@ -468,8 +484,8 @@ mod tests {
     fn worst_error(shape: Shape, a: &[u64], b: &[u64]) -> f64 {
         let mut values = Vec::new();
         let mut room = vec![0; 8 * shape.section];
-        shape.load(&mut values, a, &mut room);
-        shape.load(&mut values, b, &mut room);
+        shape.load(&mut values, a, &mut room, &Limits::none()).unwrap();
+        shape.load(&mut values, b, &mut room, &Limits::none()).unwrap();
         let (x, y) = values.split_at_mut(shape.fours);
         let limits = Limits::none();
         let roots = Roots::new(shape.blocks, &limits).unwrap();

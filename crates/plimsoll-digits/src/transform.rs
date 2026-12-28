@@ -201,6 +201,7 @@ impl Roots<'_> {
         for q in (0..blocks.ilog2()).step_by(2) {
             let count = 1usize << q;
             for j in 0..count.div_ceil(256) {
+                limits.check()?;
                 let mut start = STARTS[q as usize];
                 if q > 8 {
                     let far = FAR.get(j).copied().unwrap_or_else(|| powers(j as u64, 8));

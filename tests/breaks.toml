@@ -63,6 +63,20 @@ new = """block[i] >> shift | block[(i + 1) % BLOCK] << (64 - shift);
 test = "plimsoll-digits --lib"
 
 [[break]]
+why = "nobody can stop a product while its numbers are cut into pieces"
+file = "crates/plimsoll-digits/src/convolution.rs"
+old = "    if place.is_multiple_of(4096) { limits.check() } else { Ok(()) }"
+new = "    if place == 1 { limits.check() } else { Ok(()) }"
+test = "plimsoll-number --test limits"
+
+[[break]]
+why = "nobody can stop a product while its roots are computed"
+file = "crates/plimsoll-digits/src/transform.rs"
+old = "                limits.check()?;\n                let mut start = STARTS[q as usize];"
+new = "                let mut start = STARTS[q as usize];"
+test = "plimsoll-number --test limits"
+
+[[break]]
 why = "the transform is trusted with coefficients that are too long"
 file = "crates/plimsoll-digits/src/convolution.rs"
 old = "(36 * steps + 21) * (4 * fours as u64 + 2);"
