@@ -62,6 +62,7 @@ fn is_result(x: &Float, c: &Context) -> bool {
     let range = c.exponents.min()..=c.exponents.max();
     is_well_formed(x)
         && x.precision() == c.precision
+        && x.precision() > 0
         && x.exponent().is_none_or(|exponent| range.contains(&exponent))
 }
 
@@ -73,6 +74,7 @@ fn number_from(answer: Result<(Float, Ordering)>) -> Result<Float> {
 fn any_call_comes_back() {
     let mut random = Random::new(21);
     let (mut answers, mut errors) = (0, 0);
+    let mut reused = Float::default();
     let mut look = |found: Result<Float>, c: &Context, what: &str| match found {
         Ok(x) => {
             assert!(is_result(&x, c), "{what} gave {x:?}");
@@ -105,6 +107,21 @@ fn any_call_comes_back() {
             to_whole(&x, how, c); to_whole_first(&x, how, c); fraction_of(&x, c);
             from_f64(x.to_f64(c.rounding), c); from_integer(true, &above, power, c);
             from_fraction(false, &above, &below, c);
+        }
+        // Whatever happens, the number that is written into stays a valid one.
+        macro_rules! reuse {
+            ($($function:ident($($argument:expr),*);)*) => { $(
+                let done = $function(&mut reused, $($argument,)* c);
+                let what = format!("{} for {x:?} {y:?} {z:?} {c:?}", stringify!($function));
+                assert!(is_well_formed(&reused), "{what} left {reused:?}");
+                look(done.map(|_| reused.clone()), c, &what);
+            )* };
+        }
+        reuse! {
+            add_to(&x, &y); sub_to(&x, &y); mul_to(&x, &y); div_to(&x, &y); sqr_to(&x); sqrt_to(&x);
+            rec_sqrt_to(&x); fma_to(&x, &y, &z); fms_to(&x, &y, &z); round_to(&x); to_whole_to(&x, how);
+            from_f64_to(x.to_f64(c.rounding)); from_integer_to(true, &above, power);
+            from_fraction_to(false, &above, &below);
         }
         if let Ok(ratio) = &ratio {
             look! {

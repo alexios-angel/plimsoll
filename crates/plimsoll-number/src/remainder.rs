@@ -8,7 +8,7 @@ use crate::float::{Float, Kind};
 use crate::round::unused_bits;
 use plimsoll_base::{Limits, Memory, Result};
 use plimsoll_digits::{bits, compare, shift_right, subtract_from, trim_list};
-use std::cmp::Ordering::{self, Equal, Greater, Less};
+use std::cmp::Ordering::{self, Equal, Greater};
 
 /// How many of the lowest bits of a quotient are given back.
 const QUOTIENT_BITS: u64 = 63;
@@ -159,7 +159,7 @@ fn remainder_with(
 ) -> Result<(Float, i64, Ordering)> {
     let mut out = Float::default();
     if x.is_nan() || y.is_nan() || x.is_infinite() || y.is_zero() {
-        let direction = c.not_a_number(&mut out);
+        let direction = c.not_a_number(&mut out)?;
         return Ok((out, 0, direction));
     }
     // A size of x below a quarter of y gives the quotient 0. This keeps the numbers below short.
@@ -180,12 +180,11 @@ fn remainder_with(
             is_negative = !is_negative;
             quotient = quotient.wrapping_add(1);
         }
-        debug_assert!(order != Less || !rest.is_empty());
     }
     let size = (quotient & (u64::MAX >> (64 - QUOTIENT_BITS))) as i64;
     let quotient = if x.is_negative == y.is_negative { size } else { -size };
     if rest.is_empty() {
-        let direction = c.zero(&mut out, x.is_negative, Equal);
+        let direction = c.zero(&mut out, x.is_negative, Equal)?;
         return Ok((out, quotient, direction));
     }
     let direction = crate::convert::from_integer_to(&mut out, is_negative, &rest, exponent, c)?;

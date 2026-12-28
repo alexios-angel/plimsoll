@@ -69,7 +69,7 @@ fn below_one(out: &mut Float, x: &Float, how: Whole, c: &mut Context) -> Result<
     };
     let direction = direction(grows, x.is_negative);
     if !grows {
-        return Ok(c.zero(out, x.is_negative, direction));
+        return c.zero(out, x.is_negative, direction);
     }
     c.power_of_two(out, x.is_negative, 1)?;
     c.check_range(out, direction)
@@ -153,11 +153,11 @@ impl Float {
 pub fn fraction_of(x: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     let mut out = Float::default();
     if x.is_nan() {
-        let direction = c.not_a_number(&mut out);
+        let direction = c.not_a_number(&mut out)?;
         return Ok((out, direction));
     }
     if x.is_infinite() || x.is_whole() {
-        let direction = c.zero(&mut out, x.is_negative, Equal);
+        let direction = c.zero(&mut out, x.is_negative, Equal)?;
         return Ok((out, direction));
     }
     let part = x.part();

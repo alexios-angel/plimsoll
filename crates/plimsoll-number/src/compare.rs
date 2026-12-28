@@ -141,8 +141,8 @@ pub fn dim(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)> {
     let mut out = Float::default();
     let direction = match a.partial_cmp(b) {
         None => c.not_a_number(&mut out),
-        Some(Greater) => sub_to(&mut out, a, b, c)?,
+        Some(Greater) => sub_to(&mut out, a, b, c),
         Some(_) => c.zero(&mut out, false, Equal),
     };
-    Ok((out, direction))
+    Ok((out, direction?))
 }

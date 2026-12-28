@@ -4,9 +4,10 @@
 //! that need no carries. That covers every list of doubles, and every list of their products. Otherwise the
 //! numbers are sorted, and only as many of them are added as matter.
 
+use crate::add::negate;
 use crate::context::Context;
 use crate::float::{Float, INLINE, Kind, Part, digits_for};
-use crate::multiply::exact_product;
+use crate::multiply::{exact_product, kind_of_product};
 use crate::short::{digits_of, move_up, product, shift_up, with_count};
 use plimsoll_base::{Error, Limits, Memory, Result};
 use std::cmp::Ordering::{self, Equal};
@@ -27,7 +28,7 @@ pub fn sum(list: &[Float], c: &mut Context) -> Result<(Float, Ordering)> {
         seen.see(x.kind, x.is_negative, x.exponent, digits_for(x.precision));
     }
     if let Some(direction) = seen.special(&mut out, c) {
-        return Ok((out, direction));
+        return Ok((out, direction?));
     }
     if let Some(mut lanes) = seen.lanes(list.len()) {
         for list in list.chunks(CHUNK) {
@@ -67,10 +68,10 @@ pub fn dot(a: &[Float], b: &[Float], c: &mut Context) -> Result<(Float, Ordering
         // Neither the precisions nor the exponents of numbers that aren't regular count, so they may be anything.
         let digits = digits_for(a.precision).wrapping_add(digits_for(b.precision));
         let exponent = a.exponent.wrapping_add(b.exponent);
-        seen.see(product_kind(a, b), a.is_negative != b.is_negative, exponent, digits);
+        seen.see(kind_of_product(a, b), a.is_negative != b.is_negative, exponent, digits);
     }
     if let Some(direction) = seen.special(&mut out, c) {
-        return Ok((out, direction));
+        return Ok((out, direction?));
     }
     if let Some(mut lanes) = seen.lanes(a.len()) {
         for (a, b) in a.chunks(CHUNK).zip(b.chunks(CHUNK)) {
@@ -103,18 +104,6 @@ fn sorted_dot(out: &mut Float, a: &[Float], b: &[Float], c: &mut Context) -> Res
         terms.push(Term::from(exact_product(digits, a.part(), b.part(), c)?));
     }
     sum_terms(out, terms, c)
-}
-
-/// What kind of number a product is.
-#[inline(always)]
-fn product_kind(a: &Float, b: &Float) -> Kind {
-    match (a.kind, b.kind) {
-        (Kind::Regular, Kind::Regular) => Kind::Regular,
-        (Kind::Nan, _) | (_, Kind::Nan) => Kind::Nan,
-        (Kind::Infinite, Kind::Zero) | (Kind::Zero, Kind::Infinite) => Kind::Nan,
-        (Kind::Infinite, _) | (_, Kind::Infinite) => Kind::Infinite,
-        _ => Kind::Zero,
-    }
 }
 
 /// So many numbers are added before the limits are looked at again.
@@ -154,7 +143,7 @@ impl Seen {
     }
 
     /// The result, unless regular numbers decide it.
-    fn special(&self, out: &mut Float, c: &mut Context) -> Option<Ordering> {
+    fn special(&self, out: &mut Float, c: &mut Context) -> Option<Result<Ordering>> {
         match (self.infinite, self.zero) {
             _ if self.has_nan => Some(c.not_a_number(out)),
             ([true, true], _) => Some(c.not_a_number(out)),
@@ -264,7 +253,7 @@ impl Lanes {
         let is_negative = make_positive(digits);
         let digits = plimsoll_digits::trim(digits);
         if digits.is_empty() {
-            return Ok(c.zero(out, c.sign_of_zero(), Equal));
+            return c.zero(out, c.sign_of_zero(), Equal);
         }
         // What is too large for a word is too large for every exponent range.
         let exponent = self.lowest.saturating_add(64 * digits.len() as i64);
@@ -276,8 +265,7 @@ impl Lanes {
 fn make_positive(digits: &mut [u64]) -> bool {
     let is_negative = digits.last().is_some_and(|top| top >> 63 == 1);
     if is_negative {
-        digits.iter_mut().for_each(|digit| *digit = !*digit);
-        plimsoll_digits::add_one(digits);
+        negate(digits);
     }
     is_negative
 }
@@ -378,7 +366,7 @@ fn sum_terms(out: &mut Float, mut list: Vec<Term<'_>>, c: &mut Context) -> Resul
     }
     match first {
         Some(first) => c.round_part(out, first.part()),
-        None => Ok(c.zero(out, c.sign_of_zero(), Equal)),
+        None => c.zero(out, c.sign_of_zero(), Equal),
     }
 }
 

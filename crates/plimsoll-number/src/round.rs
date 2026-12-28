@@ -5,7 +5,7 @@
 //! "MPFR: A multiple-precision binary floating-point library with correct rounding", ACM Transactions on
 //! Mathematical Software 33, 2007.)
 
-use crate::context::{Context, Round};
+use crate::context::{Context, Round, no_precision};
 use crate::float::{Float, Kind, digits_for};
 use plimsoll_base::Result;
 use std::cmp::Ordering::{self, Equal, Greater, Less};
@@ -46,10 +46,9 @@ impl Context {
         let zeros = raw.digits.len() - digits.len();
         let Some(top) = digits.last() else {
             debug_assert!(false, "a zero has no digits to round");
-            return Ok(self.zero(out, raw.is_negative, Equal));
+            return self.zero(out, raw.is_negative, Equal);
         };
         let shift = top.leading_zeros();
-        out.kind = Kind::Regular;
         out.is_negative = raw.is_negative;
         // A sum of products may have an exponent at the very end of a word, far outside of every range.
         out.exponent = raw.exponent.saturating_sub(64 * zeros as i64 + i64::from(shift));
@@ -121,7 +120,7 @@ impl Context {
         self.flags.inexact = true;
         let grows = self.rounding.grows(is_negative).unwrap_or(true);
         if grows {
-            out.set_special(Kind::Infinite, is_negative, self.precision);
+            self.special(out, Kind::Infinite, is_negative)?;
         } else {
             self.largest(out, is_negative)?;
         }
@@ -143,7 +142,7 @@ impl Context {
         if grows {
             self.smallest(out, is_negative)?;
         } else {
-            out.set_special(Kind::Zero, is_negative, self.precision);
+            self.special(out, Kind::Zero, is_negative)?;
         }
         Ok(direction(grows, is_negative))
     }
@@ -155,7 +154,6 @@ impl Context {
         if let Some(low) = digits.first_mut() {
             *low <<= unused_bits(self.precision);
         }
-        out.kind = Kind::Regular;
         out.is_negative = is_negative;
         out.exponent = self.exponents.max();
         Ok(())
@@ -178,41 +176,49 @@ impl Context {
         if let Some(top) = digits.last_mut() {
             *top = 1 << 63;
         }
-        out.kind = Kind::Regular;
         out.is_negative = is_negative;
         out.exponent = exponent;
         Ok(())
     }
 
-    /// An exact zero.
+    /// A result without digits. It has a precision like every other one, so 0 is an error here, too.
+    fn special(&self, out: &mut Float, kind: Kind, is_negative: bool) -> Result<()> {
+        if self.precision == 0 {
+            return Err(no_precision());
+        }
+        out.set_special(kind, is_negative, self.precision);
+        Ok(())
+    }
+
+    /// Zero, either exactly or as a rounded result.
     pub(crate) fn zero(
         &mut self,
         out: &mut Float,
         is_negative: bool,
         direction: Ordering,
-    ) -> Ordering {
-        out.set_special(Kind::Zero, is_negative, self.precision);
+    ) -> Result<Ordering> {
+        self.special(out, Kind::Zero, is_negative)?;
         self.flags.inexact |= direction != Equal;
-        direction
+        Ok(direction)
     }
 
     /// An exact infinity.
-    pub(crate) fn infinite(&mut self, out: &mut Float, is_negative: bool) -> Ordering {
-        out.set_special(Kind::Infinite, is_negative, self.precision);
-        Equal
+    pub(crate) fn infinite(&mut self, out: &mut Float, is_negative: bool) -> Result<Ordering> {
+        self.special(out, Kind::Infinite, is_negative)?;
+        Ok(Equal)
     }
 
     /// Something finite divided by zero, or the like.
-    pub(crate) fn pole(&mut self, out: &mut Float, is_negative: bool) -> Ordering {
+    pub(crate) fn pole(&mut self, out: &mut Float, is_negative: bool) -> Result<Ordering> {
         self.flags.divide_by_zero = true;
         self.infinite(out, is_negative)
     }
 
     /// Not a number.
-    pub(crate) fn not_a_number(&mut self, out: &mut Float) -> Ordering {
+    pub(crate) fn not_a_number(&mut self, out: &mut Float) -> Result<Ordering> {
         self.flags.nan = true;
-        out.set_special(Kind::Nan, false, self.precision);
-        Equal
+        self.special(out, Kind::Nan, false)?;
+        Ok(Equal)
     }
 
     /// The sign of a sum that is exactly zero although its terms were not all zeros of one sign.

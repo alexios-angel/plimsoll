@@ -81,21 +81,15 @@ impl Digits {
 
     /// Room for so many digits, which keep any value that they had.
     #[inline(always)]
-    pub(crate) fn prepare(&mut self, count: usize, limits: &Limits) -> Result<&mut [u64]> {
-        if count <= INLINE {
-            if !matches!(self, Digits::Here(..)) {
-                *self = Digits::default();
-            }
-        } else {
-            self.prepare_list(count, limits)?;
+    pub(crate) fn prepare(&mut self, count: usize, limits: &Limits) -> Result<()> {
+        if count > INLINE {
+            return self.prepare_list(count, limits);
         }
         match self {
-            Digits::Here(old, digits) => {
-                *old = count as u8;
-                Ok(&mut digits[..count.min(INLINE)])
-            }
-            Digits::There(digits) => Ok(digits),
+            Digits::Here(old, _) => *old = count as u8,
+            Digits::There(_) => *self = Digits::Here(count as u8, [0; INLINE]),
         }
+        Ok(())
     }
 
     fn prepare_list(&mut self, count: usize, limits: &Limits) -> Result<()> {
@@ -191,8 +185,8 @@ impl Float {
         let Some(&top) = digits.last() else { return Ok(Float::zero(is_negative)) };
         let mut result = Float::default();
         let shift = top.leading_zeros();
-        let to = result.digits.prepare(digits.len(), &Limits::none())?;
-        plimsoll_digits::shift_left(to, digits, shift);
+        result.digits.prepare(digits.len(), &Limits::none())?;
+        plimsoll_digits::shift_left(result.digits.get_mut(), digits, shift);
         let bits = 64 * digits.len() as u64;
         result.precision = bits;
         result.exponent = clamp(exponent.saturating_add_unsigned(bits - u64::from(shift)));
@@ -324,11 +318,7 @@ impl Float {
     /// ```
     #[must_use]
     pub fn min_precision(&self) -> u64 {
-        let digits = self.digits();
-        let zeros = digits.iter().position(|&digit| digit != 0).unwrap_or(0);
-        digits.get(zeros).map_or(0, |digit| {
-            64 * (digits.len() - zeros) as u64 - u64::from(digit.trailing_zeros())
-        })
+        64 * self.digits().len() as u64 - zeros_at_the_end(self.digits())
     }
 
     /// The same number with the other sign, or NaN with the other sign.
@@ -345,9 +335,9 @@ impl Float {
     /// A copy, if there is enough memory for it.
     pub(crate) fn copy(&self, limits: &Limits) -> Result<Float> {
         let mut out = Float::special(self.kind, self.is_negative, self.precision);
-        out.exponent = self.exponent;
         if self.is_regular() {
             out.prepare(self.precision, limits)?.copy_from_slice(self.digits());
+            out.exponent = self.exponent;
         }
         Ok(out)
     }
@@ -357,14 +347,21 @@ impl Float {
         Part { is_negative: self.is_negative, exponent: self.exponent, digits: self.digits.get() }
     }
 
-    /// Room for the digits of a regular number of this precision.
+    /// Turns this into a regular number of this precision, and gives its digits to be filled. If there is no room for
+    /// them, it becomes zero, so that a number is always valid.
     #[inline(always)]
     pub(crate) fn prepare(&mut self, precision: u64, limits: &Limits) -> Result<&mut [u64]> {
-        if precision == 0 {
-            return Err(no_precision());
+        let done = match digits_for(precision) {
+            0 => Err(no_precision()),
+            count => self.digits.prepare(count, limits),
+        };
+        if let Err(error) = done {
+            self.set_special(Kind::Zero, false, 1);
+            return Err(error);
         }
+        self.kind = Kind::Regular;
         self.precision = precision;
-        self.digits.prepare(digits_for(precision), limits)
+        Ok(self.digits.get_mut())
     }
 
     /// Turns this into something without digits.
@@ -379,6 +376,12 @@ impl Float {
             Digits::There(digits) => digits.clear(),
         }
     }
+}
+
+/// How many zeros follow after the last 1 of a number.
+pub(crate) fn zeros_at_the_end(digits: &[u64]) -> u64 {
+    let empty = digits.iter().take_while(|&&digit| digit == 0).count();
+    64 * empty as u64 + digits.get(empty).map_or(0, |digit| u64::from(digit.trailing_zeros()))
 }
 
 macro_rules! from_whole {

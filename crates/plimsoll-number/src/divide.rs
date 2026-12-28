@@ -47,7 +47,7 @@ pub(crate) fn divide_any(
     c: &mut Context,
 ) -> Result<Ordering> {
     if a.kind != Kind::Regular || b.kind != Kind::Regular {
-        return Ok(special_quotient(out, a, b, c));
+        return special_quotient(out, a, b, c);
     }
     divide_parts(out, a.part(), b.part(), c)
 }
@@ -86,7 +86,7 @@ pub(crate) fn divide_whole(
 
 /// The quotient when at least one of the two is not regular.
 #[cold]
-fn special_quotient(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Ordering {
+fn special_quotient(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<Ordering> {
     use Kind::{Infinite, Nan, Zero};
     let is_negative = a.is_negative != b.is_negative;
     match (a.kind, b.kind) {
@@ -123,10 +123,9 @@ fn divide_upper(
     // One digit more than the result has.
     let count = c.digits()? + 1;
     let size = count + 1;
-    let mut work = c.work(5 * size)?;
+    let mut work = c.work(4 * size - 1)?;
     let (rest, others) = work.split_at_mut(count + size);
     let (divisor, digits) = others.split_at_mut(size);
-    let digits = &mut digits[..size];
     copy_top(rest, a.digits);
     copy_top(divisor, b.digits);
     let mut exponent = clamp(a.exponent - b.exponent);

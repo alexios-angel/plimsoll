@@ -554,16 +554,16 @@ pub fn from_text_start(text: &str, base: u8, c: &mut Context) -> Result<(Float, 
     }
     let mut out = Float::default();
     let Some((parsed, used)) = parse(text.as_bytes(), base, &c.limits)? else {
-        let direction = c.zero(&mut out, false, Equal);
+        let direction = c.zero(&mut out, false, Equal)?;
         return Ok((out, direction, 0));
     };
     let direction = match parsed.kind {
         Kind::Nan => c.not_a_number(&mut out),
         Kind::Infinite => c.infinite(&mut out, parsed.is_negative),
         Kind::Zero => c.zero(&mut out, parsed.is_negative, Equal),
-        Kind::Regular => parsed.round(&mut out, c)?,
+        Kind::Regular => parsed.round(&mut out, c),
     };
-    Ok((out, direction, used))
+    Ok((out, direction?, used))
 }
 
 /// Whether the text starts with these letters, which are given in lower case.

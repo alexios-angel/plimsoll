@@ -17,8 +17,9 @@ use std::cmp::Ordering;
 /// **The rules for errors.** Let a and b have the relative errors x and y, both at most 2^-2. Then the
 /// product a * b has at most x + y + x * y. Cutting it off after n digits loses less than one unit of the
 /// last digit, which is at most 2 * 2^-64n of the result, because the result is at least 1/2. In units
-/// of 2^-64n that is x + y + 2, and the term x * y is below 1 as long as both errors are below 2^32n. For
-/// a / b the same holds with (1 + x) / (1 - y) - 1, which is at most x + y + 2 * (x + y) * y.
+/// of 2^-64n that is x + y + 2, and the term x * y is below 1 as long as both errors are below 2^(32n - 1). For
+/// a / b the same holds with (1 + x) / (1 - y) - 1, which is at most x + y + 2 * (x + y) * y. Errors that are too large
+/// for this, or for a word, become `UNKNOWN`. Nothing can be concluded from such a number.
 #[derive(Debug)]
 pub(crate) struct Approximation {
     is_negative: bool,
@@ -28,6 +29,9 @@ pub(crate) struct Approximation {
     /// The memory of the digits.
     _room: Room,
 }
+
+/// The error of a number that may be anything.
+const UNKNOWN: u64 = u64::MAX;
 
 /// Room for so many digits that are only needed for a moment. A few don't need an allocation.
 macro_rules! room {
@@ -59,7 +63,8 @@ impl Approximation {
         let empty = empty - digits.len();
         let zeros = digits.last().map_or(0, |top| top.leading_zeros());
         let mut all = Digits::default();
-        let kept = all.prepare(count.max(1), limits)?;
+        all.prepare(count.max(1), limits)?;
+        let kept = all.get_mut();
         let (cut, used) = digits.split_at(digits.len().saturating_sub(count));
         let place = kept.len() - used.len();
         plimsoll_digits::shift_left(&mut kept[place..], used, zeros);
@@ -92,7 +97,7 @@ impl Approximation {
     }
 
     /// The digits after the point of a number below 1, too small by less than so many units of the last one. There are
-    /// none if the number is less than 2^-63, or not below 1.
+    /// none if the number is less than 2^-64, or not below 1.
     pub(crate) fn as_fraction(&mut self) -> Option<(&mut [u64], u64)> {
         let shift = u32::try_from(self.exponent.checked_neg()?).ok().filter(|&shift| shift < 64)?;
         let digits = self.digits.get_mut();
@@ -124,7 +129,7 @@ impl Approximation {
             self.exponent + other.exponent,
             product,
             false,
-            joint_error(self.error, other.error),
+            joint_error(self.error, other.error, count),
             count,
             &c.limits,
         )
@@ -155,7 +160,7 @@ impl Approximation {
             quotient,
             true,
             // Digits of the upper number that were not used cost far less than one unit.
-            joint_error(self.error, other.error).saturating_add(1),
+            joint_error(self.error, other.error, count).saturating_add(1),
             count,
             &c.limits,
         )
@@ -200,8 +205,8 @@ impl Approximation {
     /// Whether all numbers that this one may stand for are rounded to the same number in the same
     /// direction, to so many bits.
     pub(crate) fn is_certain(&self, bits: u64, rounding: Round) -> bool {
-        if self.error == 0 {
-            return true;
+        if self.error == 0 || self.error == UNKNOWN {
+            return self.error == 0;
         }
         // Rounding changes at the numbers with so many bits, and to the nearest also in the middle between
         // two. Those are the multiples of one bit. The true value is less than `error` units away, so there
@@ -234,9 +239,15 @@ fn without_low_zeros(digits: &[u64]) -> &[u64] {
     &digits[zeros..]
 }
 
-fn joint_error(x: u64, y: u64) -> u64 {
-    let sum = x.saturating_add(y);
-    if sum == 0 { 0 } else { sum.saturating_add(1) }
+/// The error of a product or a quotient with `count` digits, before it is cut off.
+fn joint_error(x: u64, y: u64, count: usize) -> u64 {
+    // With three digits, every word is small enough.
+    let is_small = |error: u64| count > 2 || error >> (32 * count - 1) == 0;
+    match x.saturating_add(y) {
+        0 => 0,
+        sum if is_small(x) && is_small(y) => sum.saturating_add(1),
+        _ => UNKNOWN,
+    }
 }
 
 impl Context {

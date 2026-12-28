@@ -48,7 +48,7 @@ pub(crate) fn multiply_any(
     c: &mut Context,
 ) -> Result<Ordering> {
     if a.kind != Kind::Regular || b.kind != Kind::Regular {
-        return Ok(special_product(out, a, b, c));
+        return special_product(out, a, b, c);
     }
     multiply_parts(out, a.part(), b.part(), c)
 }
@@ -145,14 +145,34 @@ fn upper_digits(work: &mut [u64], a: Part<'_>, b: Part<'_>, c: &Context) -> Resu
 
 /// The product when at least one of the two is not regular.
 #[cold]
-fn special_product(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Ordering {
-    use Kind::{Infinite, Nan, Zero};
+fn special_product(out: &mut Float, a: &Float, b: &Float, c: &mut Context) -> Result<Ordering> {
     let is_negative = a.is_negative != b.is_negative;
-    match (a.kind, b.kind) {
-        (Nan, _) | (_, Nan) | (Infinite, Zero) | (Zero, Infinite) => c.not_a_number(out),
-        (Infinite, _) | (_, Infinite) => c.infinite(out, is_negative),
+    match kind_of_product(a, b) {
+        Kind::Nan => c.not_a_number(out),
+        Kind::Infinite => c.infinite(out, is_negative),
         _ => c.zero(out, is_negative, Equal),
     }
+}
+
+/// What kind of number a product is.
+#[inline(always)]
+pub(crate) fn kind_of_product(a: &Float, b: &Float) -> Kind {
+    use Kind::{Infinite, Nan, Regular, Zero};
+    match (a.kind, b.kind) {
+        (Regular, Regular) => Regular,
+        (Nan, _) | (_, Nan) | (Infinite, Zero) | (Zero, Infinite) => Nan,
+        (Infinite, _) | (_, Infinite) => Infinite,
+        _ => Zero,
+    }
+}
+
+/// A number with the sign and the kind of a product. Where that is regular, it is a zero.
+fn stand_in(a: &Float, b: &Float) -> Float {
+    let kind = match kind_of_product(a, b) {
+        Kind::Regular => Kind::Zero,
+        kind => kind,
+    };
+    Float::special(kind, a.is_negative != b.is_negative, 1)
 }
 
 /// `a * b + z`, rounded only once, and the direction.
@@ -245,21 +265,12 @@ pub(crate) fn fused_any(
     (z, z_is_negative): (&Float, bool),
     c: &mut Context,
 ) -> Result<Ordering> {
-    let is_negative = a.is_negative != b.is_negative;
     if a.kind != Kind::Regular || b.kind != Kind::Regular || z.kind != Kind::Regular {
-        // An infinity or a zero decides, so the product needs only its kind and sign.
         if z.kind == Kind::Zero && a.is_regular() && b.is_regular() {
             return mul_to(out, a, b, c);
         }
-        let flags = c.flags;
-        let mut product = Float::default();
-        if a.is_regular() && b.is_regular() {
-            product = Float::special(Kind::Zero, is_negative, 1);
-        } else {
-            special_product(&mut product, a, b, c);
-            c.flags = flags;
-        }
-        return crate::add::add_any(out, &product, z, z_is_negative, c);
+        // Either the product isn't regular, or z is infinite or NaN and every finite product gives the same.
+        return crate::add::add_any(out, &stand_in(a, b), z, z_is_negative, c);
     }
     let (a, b, z) = (a.part(), b.part(), Part { is_negative: z_is_negative, ..z.part() });
     if let Some(direction) = fused_upper(out, a, b, z, c)? {
@@ -443,14 +454,14 @@ fn two_products(
         } else {
             let one = signed_one(is_negative);
             // The first product is a zero, an infinity or NaN.
-            let kind = special_kind(x, y);
-            match kind.kind {
+            let first = stand_in(x, y);
+            match first.kind {
                 Kind::Zero => c.round_part(&mut out, Part { is_negative, ..second.part() })?,
-                _ => crate::add::add_to(&mut out, &kind, &one, c)?,
+                _ => crate::add::add_to(&mut out, &first, &one, c)?,
             }
         }
     } else {
-        let second = Float { is_negative, ..special_kind(z, t) };
+        let second = Float { is_negative, ..stand_in(z, t) };
         fused(&mut out, x, y, (&second, is_negative), c)?
     };
     Ok((out, direction))
@@ -459,17 +470,6 @@ fn two_products(
 fn signed_one(is_negative: bool) -> Float {
     let one = Float::from(1);
     if is_negative { one.negated() } else { one }
-}
-
-/// The product of two numbers that are not both regular.
-fn special_kind(a: &Float, b: &Float) -> Float {
-    use Kind::{Infinite, Nan, Zero};
-    let kind = match (a.kind, b.kind) {
-        (Nan, _) | (_, Nan) | (Infinite, Zero) | (Zero, Infinite) => Nan,
-        (Infinite, _) | (_, Infinite) => Infinite,
-        _ => Zero,
-    };
-    Float::special(kind, a.is_negative != b.is_negative, 1)
 }
 
 #[cfg(test)]

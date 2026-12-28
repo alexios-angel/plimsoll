@@ -117,16 +117,16 @@ fn special_sum(
     c: &mut Context,
 ) -> Result<Ordering> {
     use Kind::{Infinite, Nan, Regular, Zero};
-    Ok(match (a.kind, b.kind) {
+    match (a.kind, b.kind) {
         (Nan, _) | (_, Nan) => c.not_a_number(out),
         (Infinite, Infinite) if a.is_negative != is_negative => c.not_a_number(out),
         (Infinite, _) => c.infinite(out, a.is_negative),
         (_, Infinite) => c.infinite(out, is_negative),
         (Zero, Zero) if a.is_negative == is_negative => c.zero(out, is_negative, Equal),
         (Zero, Zero) => c.zero(out, c.sign_of_zero(), Equal),
-        (Regular, _) => return c.round_part(out, a.part()),
-        (_, Regular) => return c.round_part(out, Part { is_negative, ..b.part() }),
-    })
+        (Regular, _) => c.round_part(out, a.part()),
+        (_, Regular) => c.round_part(out, Part { is_negative, ..b.part() }),
+    }
 }
 
 /// `x + y`, where `y` comes from a type whose zero has no sign, such as a whole number.
@@ -260,7 +260,8 @@ fn add_equal(
         combine_shifted::<true>(digits, a.digits, kept, shift, is_borrow);
         let shift = digits[count - 1].leading_zeros();
         if shift == 64 {
-            // More than a digit has cancelled out, or everything.
+            // More than a digit has cancelled out, or everything. What was written so far is no number.
+            out.set_special(Kind::Zero, false, 1);
             return Ok(None);
         }
         if shift > 0 {
@@ -269,7 +270,6 @@ fn add_equal(
             exponent -= i64::from(shift);
         }
     }
-    out.kind = Kind::Regular;
     out.is_negative = a.is_negative;
     out.exponent = exponent;
     c.finish_here(out, Below { next, is_more }).map(Some)
@@ -315,7 +315,7 @@ pub(crate) fn add_parts(
     }
     let is_zero = work.iter().all(|&digit| digit == 0);
     let direction = if is_zero {
-        Ok(c.zero(out, c.sign_of_zero(), Equal))
+        c.zero(out, c.sign_of_zero(), Equal)
     } else {
         // The digit at the top has the exponent that is 64 higher.
         let exponent = a.exponent.saturating_add(64);

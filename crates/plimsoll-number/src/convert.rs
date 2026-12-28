@@ -1,7 +1,7 @@
 //! Between numbers and whole numbers, fractions and doubles, and changes of precision, sign and exponent.
 
 use crate::context::{Context, ExponentRange, Round};
-use crate::float::{Float, Kind, Part};
+use crate::float::{Float, Kind, Part, zeros_at_the_end};
 use crate::round::direction;
 use crate::short::{Long, shift_down};
 use plimsoll_base::{Error, Limits, Result};
@@ -43,10 +43,10 @@ fn with_sign_to(
 ) -> Result<Ordering> {
     match x.kind {
         Kind::Regular => c.round_part(out, Part { is_negative, ..x.part() }),
-        Kind::Zero => Ok(c.zero(out, is_negative, Equal)),
-        Kind::Infinite => Ok(c.infinite(out, is_negative)),
+        Kind::Zero => c.zero(out, is_negative, Equal),
+        Kind::Infinite => c.infinite(out, is_negative),
         Kind::Nan => {
-            let direction = c.not_a_number(out);
+            let direction = c.not_a_number(out)?;
             out.is_negative = is_negative;
             Ok(direction)
         }
@@ -204,7 +204,7 @@ pub fn from_integer_to(
 ) -> Result<Ordering> {
     let digits = plimsoll_digits::trim(digits);
     if digits.is_empty() {
-        return Ok(c.zero(out, false, Equal));
+        return c.zero(out, false, Equal);
     }
     let exponent = clamp(exponent.saturating_add_unsigned(64 * digits.len() as u64));
     c.round_part(out, Part { is_negative, exponent, digits })
@@ -372,10 +372,10 @@ pub fn from_fraction_to(
     let (above, below) = (plimsoll_digits::trim(above), plimsoll_digits::trim(below));
     match (above.is_empty(), below.is_empty()) {
         (false, false) => crate::divide::divide_whole(out, above, below, 0, is_negative, c),
-        (true, false) => Ok(c.zero(out, false, Equal)),
+        (true, false) => c.zero(out, false, Equal),
         // MPFR takes a fraction with zero below the line for an infinity, and raises no flag for it.
-        (false, true) => Ok(c.infinite(out, is_negative)),
-        (true, true) => Ok(c.not_a_number(out)),
+        (false, true) => c.infinite(out, is_negative),
+        (true, true) => c.not_a_number(out),
     }
 }
 
@@ -406,11 +406,10 @@ pub fn to_fraction(x: &Float, c: &mut Context) -> Result<Ratio> {
 /// assert_eq!(out, (false, vec![3], vec![4]));
 /// ```
 pub fn to_fraction_to(out: &mut Ratio, x: &Float, c: &mut Context) -> Result<()> {
-    let (is_negative, above, below) = out;
-    *is_negative = false;
-    above.clear();
-    below.clear();
-    below.push(1);
+    out.0 = false;
+    out.1.clear();
+    out.2.clear();
+    out.2.push(1);
     if !x.is_finite() {
         c.flags.range = true;
         return Err(Error::invalid("NaN and infinities are no fractions"));
@@ -418,25 +417,38 @@ pub fn to_fraction_to(out: &mut Ratio, x: &Float, c: &mut Context) -> Result<()>
     if x.is_zero() {
         return Ok(());
     }
-    let Part { exponent, digits, .. } = x.part();
+    let done = fill_fraction(&mut out.1, &mut out.2, x.part(), &c.limits);
+    if done.is_err() {
+        out.1.clear();
+        out.2.clear();
+        out.2.push(1);
+        return done;
+    }
+    out.0 = x.is_negative;
+    Ok(())
+}
+
+/// Writes the digits above and below the line into two lists. The first one is empty, and the second one is 1.
+fn fill_fraction(
+    above: &mut Vec<u64>,
+    below: &mut Vec<u64>,
+    x: Part<'_>,
+    limits: &Limits,
+) -> Result<()> {
+    let Part { exponent, digits, .. } = x;
     let after = 64 * digits.len() as i64 - exponent;
     // The zeros at the end of the digits. What is above them is odd.
-    let zeros = 64 * digits.len() as u64 - x.min_precision();
-    if after <= zeros as i64 {
-        // It is a whole number.
-        if after < 0 {
-            move_up(above, digits, after.unsigned_abs(), &c.limits)?;
-        } else {
-            move_down(above, digits, after.unsigned_abs(), &c.limits)?;
-        }
-    } else {
-        move_down(above, digits, zeros, &c.limits)?;
-        let _room = c.limits.room(8 * above.len())?;
-        below.clear();
-        move_up(below, &[1], after.unsigned_abs() - zeros, &c.limits)?;
+    let zeros = zeros_at_the_end(digits);
+    if after < 0 {
+        return move_up(above, digits, after.unsigned_abs(), limits);
     }
-    *is_negative = x.is_negative;
-    Ok(())
+    if after <= zeros as i64 {
+        return move_down(above, digits, after.unsigned_abs(), limits);
+    }
+    move_down(above, digits, zeros, limits)?;
+    let _room = limits.room(8 * above.len())?;
+    below.clear();
+    move_up(below, &[1], after.unsigned_abs() - zeros, limits)
 }
 
 macro_rules! to_small {
@@ -567,7 +579,7 @@ pub fn from_f64_to(out: &mut Float, x: f64, c: &mut Context) -> Result<Ordering>
         *top = digit;
         low.fill(0);
     }
-    (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);
+    (out.is_negative, out.exponent) = (is_negative, exponent);
     c.check_range(out, Equal)
 }
 

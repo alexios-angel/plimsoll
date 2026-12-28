@@ -23,14 +23,13 @@
 //!
 //! # Errors
 //!
-//! A function returns an [`Error`] in three cases, and never panics:
+//! A function returns an [`Error`] in two cases, and never panics:
 //!
-//! - an argument makes no sense, such as a precision of 0 or a text that is no number,
-//! - a feature is missing, and the error names it,
+//! - an argument makes no sense, such as a precision of 0 or a text that is not a number,
 //! - the call would exceed one of the [`Limits`] of its context, or was told to stop.
 //!
-//! NaN, infinities, overflow and underflow are results and not errors. The [`Flags`] of the context
-//! record them.
+//! After an error, the number that a result was to be written into is either unchanged or zero. NaN, infinities,
+//! overflow and underflow are results and not errors. The [`Flags`] of the context record them.
 #![forbid(unsafe_code)]
 
 mod add;

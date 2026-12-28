@@ -1,4 +1,4 @@
-//! Questions that were once answered wrongly. Each was found by a comparison with MPFR.
+//! Questions that were once answered wrongly. Comparisons with MPFR found most of them, and reviews the others.
 
 use plimsoll_number::*;
 use std::cmp::Ordering;
@@ -31,8 +31,8 @@ fn zero_and_a_fraction() {
     assert_eq!(x.to_f64(Round::Nearest), 1.0 / 3.0);
 }
 
-/// The precision of a context is a public field, so someone can set it to 0 after the context was made. No
-/// comparison found this one: the short path for sums let it through.
+/// The precision of a context is a public field, so someone can set it to 0 after the context was made. Neither short
+/// ways nor results without digits may let that through.
 #[test]
 fn a_precision_of_zero_is_refused() {
     let mut c = Context::new(53).unwrap();
@@ -51,6 +51,29 @@ fn a_precision_of_zero_is_refused() {
     assert!(from_fraction(false, &[1], &[3], &mut c).is_err());
     assert!(to_whole(&Float::from(2.5), Whole::HalfAway, &mut c).is_err());
     assert!(round(&one, &mut c).is_err());
+    let (zero, infinity) = (Float::zero(false), Float::infinity(false));
+    assert!(add(&zero, &zero, &mut c).is_err());
+    assert!(sub(&one, &one, &mut c).is_err());
+    assert!(mul(&zero, &one, &mut c).is_err());
+    assert!(div(&one, &zero, &mut c).is_err());
+    assert!(sqrt(&infinity, &mut c).is_err());
+    assert!(rec_sqrt(&Float::nan(), &mut c).is_err());
+    assert!(sum(&[], &mut c).is_err());
+    assert!(fmod(&one, &one, &mut c).is_err());
+    assert!(from_f64(0.0, &mut c).is_err());
+    assert!(from_text("nan", 10, &mut c).is_err());
+    assert!(to_whole(&zero, Whole::HalfAway, &mut c).is_err());
+}
+
+/// The number above the line was written before there turned out to be no room for the one below.
+#[test]
+fn a_fraction_after_an_error() {
+    let mut c = Context::new(53).unwrap();
+    c.limits = Limits::none().with_bytes(1 << 20);
+    let mut out = Ratio::default();
+    let far = Float::from_digits(false, &[7], -(1 << 40)).unwrap();
+    assert!(to_fraction_to(&mut out, &far, &mut c).is_err());
+    assert_eq!(out, (false, vec![], vec![1]));
 }
 
 /// Two such numbers have a product whose exponent doesn't fit into a word.

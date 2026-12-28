@@ -85,7 +85,7 @@ pub fn add_fraction(x: &Float, y: &Fraction, c: &mut Context) -> Result<(Float, 
     drop(product);
     let _room = c.limits.room(8 * sum.digits().len())?;
     let direction = if sum.is_zero() {
-        c.zero(&mut out, c.sign_of_zero(), Equal)
+        c.zero(&mut out, c.sign_of_zero(), Equal)?
     } else {
         divide_with_rest(&mut out, sum.part(), y.below.part(), is_cut, c)?
     };

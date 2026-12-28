@@ -43,10 +43,10 @@ pub fn sqrt_to(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> 
 #[inline(never)]
 pub(crate) fn root_any(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
     match a.kind {
-        Kind::Zero => return Ok(c.zero(out, a.is_negative, Equal)),
-        Kind::Nan => return Ok(c.not_a_number(out)),
-        _ if a.is_negative => return Ok(c.not_a_number(out)),
-        Kind::Infinite => return Ok(c.infinite(out, false)),
+        Kind::Zero => return c.zero(out, a.is_negative, Equal),
+        Kind::Nan => return c.not_a_number(out),
+        _ if a.is_negative => return c.not_a_number(out),
+        Kind::Infinite => return c.infinite(out, false),
         Kind::Regular => {}
     }
     root_of_part(out, a.part(), c)
@@ -161,10 +161,10 @@ pub fn rec_sqrt_to(out: &mut Float, a: &Float, c: &mut Context) -> Result<Orderi
 pub(crate) fn inverse_root_any(out: &mut Float, a: &Float, c: &mut Context) -> Result<Ordering> {
     match a.kind {
         // Unlike IEEE 754, MPFR gives +infinity for -0, too.
-        Kind::Zero => return Ok(c.pole(out, false)),
-        Kind::Nan => return Ok(c.not_a_number(out)),
-        _ if a.is_negative => return Ok(c.not_a_number(out)),
-        Kind::Infinite => return Ok(c.zero(out, false, Equal)),
+        Kind::Zero => return c.pole(out, false),
+        Kind::Nan => return c.not_a_number(out),
+        _ if a.is_negative => return c.not_a_number(out),
+        Kind::Infinite => return c.zero(out, false, Equal),
         Kind::Regular => {}
     }
     let a = a.part();
@@ -242,11 +242,11 @@ pub fn hypot(a: &Float, b: &Float, c: &mut Context) -> Result<(Float, Ordering)>
         (Kind::Infinite, _) | (_, Kind::Infinite) => c.infinite(&mut out, false),
         (Kind::Nan, _) | (_, Kind::Nan) => c.not_a_number(&mut out),
         (Kind::Zero, Kind::Zero) => c.zero(&mut out, false, Equal),
-        (Kind::Zero, _) => c.round_part(&mut out, Part { is_negative: false, ..b.part() })?,
-        (_, Kind::Zero) => c.round_part(&mut out, Part { is_negative: false, ..a.part() })?,
-        _ => length_of(&mut out, a.part(), b.part(), c)?,
+        (Kind::Zero, _) => c.round_part(&mut out, Part { is_negative: false, ..b.part() }),
+        (_, Kind::Zero) => c.round_part(&mut out, Part { is_negative: false, ..a.part() }),
+        _ => length_of(&mut out, a.part(), b.part(), c),
     };
-    Ok((out, direction))
+    Ok((out, direction?))
 }
 
 fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Result<Ordering> {
@@ -259,11 +259,8 @@ fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Resu
     }
     // The exponent of a is put back at the end, so that the squares stay in range.
     let near = |part: Part<'_>| {
-        Product::new(
-            Part { exponent: part.exponent - a.exponent, ..part },
-            part_at(part, a.exponent),
-            c,
-        )
+        let part = Part { exponent: part.exponent - a.exponent, ..part };
+        Product::new(part, part, c)
     };
     let squares = [near(a)?, near(b)?];
     let mut exact = c.inner(64 * 2 * (a.digits.len() + b.digits.len()) as u64 + 2 * gap + 64)?;
@@ -277,12 +274,9 @@ fn length_of(out: &mut Float, a: Part<'_>, b: Part<'_>, c: &mut Context) -> Resu
     let direction = root_of_part(out, sum.part(), c);
     c.exponents = range;
     c.flags = flags;
+    let direction = direction?;
     out.exponent += a.exponent;
-    c.check_range(out, direction?)
-}
-
-fn part_at(part: Part<'_>, exponent: i64) -> Part<'_> {
-    Part { exponent: part.exponent - exponent, ..part }
+    c.check_range(out, direction)
 }
 
 #[cfg(test)]

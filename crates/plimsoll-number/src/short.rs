@@ -258,7 +258,7 @@ pub(crate) fn round<const N: usize>(
         } else {
             move_up(to, top, below, shift);
         }
-        (out.kind, out.is_negative, out.exponent) = (Kind::Regular, is_negative, exponent);
+        (out.is_negative, out.exponent) = (is_negative, exponent);
         return c.finish_here(out, Below { next, is_more });
     }
     let mut digits = [0; N];
