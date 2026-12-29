@@ -341,7 +341,10 @@ def test_threads_share_a_context():
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows can't send Ctrl-C to one process")
 def test_ctrl_c_stops_a_long_call():
     code = (
+        "import signal\n"
         "from plimsoll import Context\n"
+        # What a shell starts in the background ignores Ctrl-C, and so do its children.
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
         "x = Context(prec=100_000_000).mpf(3)\n"
         "y = 1 / x\n"
         "print('ready', flush=True)\n"
@@ -355,7 +358,10 @@ def test_ctrl_c_stops_a_long_call():
     time.sleep(0.3)
     start = time.monotonic()
     process.send_signal(signal.SIGINT)
-    _, errors = process.communicate(timeout=30)
+    try:
+        _, errors = process.communicate(timeout=30)
+    finally:
+        process.kill()
     assert time.monotonic() - start < 1
     assert errors.rstrip().endswith("KeyboardInterrupt")
 
