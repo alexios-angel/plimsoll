@@ -61,6 +61,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - run: sha256sum -- * > SHA256SUMS
+        working-directory: dist
       # It stays a draft until somebody has written what is new.
       - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Plimsoll ${GITHUB_REF_NAME#v}"
         env:
