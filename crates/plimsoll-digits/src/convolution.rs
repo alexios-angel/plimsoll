@@ -70,9 +70,11 @@ impl Shape {
             (36 * steps + 21) * (32 * both as u64 / width as u64 + 3) < 1 << (54 - 2 * width)
         };
         // Each section has to begin with a new digit.
-        let fits = |width: usize| (fours * width).is_multiple_of(64);
+        // For the longest numbers, the count of bits needs more than the 32 bits that a usize has on some processors.
+        let bits = |width: usize| fours as u64 * width as u64;
+        let fits = |width: usize| bits(width).is_multiple_of(64);
         let width = (1..=18).rev().find(|&width| fits(width) && is_exact(width))?;
-        Some(Shape { fours, last, blocks, width, section: fours * width / 64 })
+        Some(Shape { fours, last, blocks, width, section: (bits(width) / 64) as usize })
     }
 
     /// Puts the values of a number behind those that are there. `room` has 8 sections.
