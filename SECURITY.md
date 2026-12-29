@@ -1,6 +1,6 @@
 # Security policy
 
-Plimsoll has no releases yet. Fixes go to the `main` branch.
+Fixes go to the `main` branch and into the next release. Older releases get none.
 
 Please report a vulnerability in private, with ["Report a
 vulnerability"](https://github.com/alexios-angel/plimsoll/security/advisories/new) on the Security page of this

@@ -29,7 +29,8 @@ The Plimsoll line on a ship's hull shows exactly how deep it may float.
 > [!NOTE]
 > **Plimsoll is in early development.** Arithmetic, roots, comparisons and conversions are complete, in Rust and in
 > Python. Constants and elementary functions such as `exp` and `sin` come next: see [Features](#features). The API may
-> still change, and the packages are not on crates.io or PyPI yet.
+> still change. The packages are on the [releases page](https://github.com/alexios-angel/plimsoll/releases), and not on
+> crates.io or PyPI yet.
 
 **Contents:** [Installation](#installation) · [Usage](#usage) · [When 53 bits are not
 enough](#when-53-bits-are-not-enough) · [Coming from MPFR](#coming-from-mpfr) · [Features](#features) ·
@@ -44,8 +45,14 @@ Plimsoll](#extending-plimsoll) · [Contributing](#contributing) · [Licence](#li
 cargo add plimsoll-number --git https://github.com/alexios-angel/plimsoll
 ```
 
-**Python,** version 3.11 or newer. There are no ready-made packages yet, so this needs [Rust](https://rustup.rs) as
-well:
+**Python,** version 3.11 or newer, on Linux, macOS or Windows, with an x86-64 or a 64-bit ARM processor:
+
+```sh
+pip install plimsoll-float --no-index --find-links https://github.com/alexios-angel/plimsoll/releases/expanded_assets/v0.1.0
+```
+
+On x86-64, the package holds two builds, a general one and one for processors of about 2015 or later. `import plimsoll`
+selects the right one. The newest code, and other platforms, need [Rust](https://rustup.rs) as well:
 
 ```sh
 pip install git+https://github.com/alexios-angel/plimsoll
@@ -57,8 +64,8 @@ pip install git+https://github.com/alexios-angel/plimsoll
 By default, the compiler produces code for any x86-64 processor. In Rust, `RUSTFLAGS="-C target-cpu=native"` lets it use
 everything that the processor of this machine offers.
 
-For Python, `tools/wheels.py` makes a package that holds two builds, a general one and one for processors of about 2015
-or later. `import plimsoll` selects the right one. This needs [uv](https://docs.astral.sh/uv/):
+For Python, the packages of a release have it already. `tools/wheels.py` makes one from the newest code. This needs
+[uv](https://docs.astral.sh/uv/):
 
 ```sh
 git clone https://github.com/alexios-angel/plimsoll
