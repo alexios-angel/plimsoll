@@ -219,7 +219,8 @@ def test_arrays():
     assert c.mpf(np.array([])).shape == (0,)
     assert [c.mpf(kind(3)) for kind in (np.int8, np.uint64, np.float32, np.longdouble)] == [3] * 4
     long = np.longdouble(1) / 3
-    assert Context(prec=64).mpf(long).as_integer_ratio() == long.as_integer_ratio()
+    # It has 53, 64, 106 or 113 bits, depending on the processor and the system.
+    assert Context(prec=113).mpf(long).as_integer_ratio() == long.as_integer_ratio()
     texts = c.mpf(np.array([["0.1", "-2"], ["1e3", "inf"]]))
     assert (texts == np.array([[0.1, -2], [1000, math.inf]])).all()
     assert (c.mpf(np.array(["ff", "-1"]), base=16) == np.array([255, -1])).all()
