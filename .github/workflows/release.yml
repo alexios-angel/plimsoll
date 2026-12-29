@@ -15,8 +15,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, options: --manylinux }
           - { os: ubuntu-24.04-arm, options: --manylinux }
-          - { os: macos-15 }
-          - { os: macos-15-intel }
           - { os: windows-2025 }
           - { os: windows-11-arm }
     runs-on: ${{ matrix.os }}
