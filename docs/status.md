@@ -13,7 +13,8 @@ Core Ultra 9 185H. MPFR is 4.2.2, with GMP 6.3.0.
 | A test notices a planted mistake in every file that has code | 129 of 129 | `tests/break.py` |
 | The three how-tos of the README work | tested | `uv run pytest tests/test_howtos.py` |
 | The wheel for x86-64 holds a plain and a fast build, and picks one itself | tested | `uv run pytest tests/test_wheels.py` |
-| The same bits on Linux with and without AVX2, on Windows, and emulated on ARM, RISC-V, s390x and 32-bit x86. macOS and Windows on ARM compile | one hash everywhere | `./platforms` |
+| The same bits on Linux with and without AVX2, on Windows, and emulated on ARM, RISC-V, s390x and 32-bit x86 | one hash everywhere | `./platforms` |
+| All tests of the library pass on real machines with x86-64 and with ARM, under Linux and Windows | tested for every change | [CI](https://github.com/alexios-angel/plimsoll/actions/workflows/ci.yml) |
 | No benchmark was changed or removed | see the log | `git log -p -- benchmarks/questions.py` |
 
 ## Arithmetic, roots, comparisons, conversions

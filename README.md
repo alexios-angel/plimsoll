@@ -45,14 +45,14 @@ Plimsoll](#extending-plimsoll) · [Contributing](#contributing) · [Licence](#li
 cargo add plimsoll-number --git https://github.com/alexios-angel/plimsoll
 ```
 
-**Python,** version 3.11 or newer, on Linux, macOS or Windows, with an x86-64 or a 64-bit ARM processor:
+**Python,** version 3.11 or newer, on Linux or Windows, with an x86-64 or a 64-bit ARM processor:
 
 ```sh
 pip install plimsoll-float --no-index --find-links https://github.com/alexios-angel/plimsoll/releases/expanded_assets/v0.1.0
 ```
 
 On x86-64, the package holds two builds, a general one and one for processors of about 2015 or later. `import plimsoll`
-selects the right one. The newest code, and other platforms, need [Rust](https://rustup.rs) as well:
+selects the right one. The newest code, and other platforms such as macOS, need [Rust](https://rustup.rs) as well:
 
 ```sh
 pip install git+https://github.com/alexios-angel/plimsoll
@@ -301,9 +301,9 @@ less time than MPFR, *level* within 10%, and *close* at most 1.5 times the time.
 | Special functions: gamma, zeta, erf, Bessel, Airy | planned | planned | – | – |
 | Formatted output, portable file format, random numbers | planned | planned | – | – |
 
-**Platforms.** All tests pass on Linux and Windows with x86-64, with and without AVX2, and, emulated, on ARM, RISC-V, s390x
-and 32-bit x86, with identical results. On macOS, and on Windows for ARM, Plimsoll compiles but has not been run yet. Its
-speed on ARM is unmeasured.
+**Platforms.** For every change, the tests run on Linux and Windows, both on x86-64 and on 64-bit ARM. Emulated, they also pass
+on RISC-V, s390x, 32-bit ARM and 32-bit x86, with identical results. On macOS, they
+have passed as well, but don't run for every change. The speed on ARM is unmeasured.
 
 **Not planned for now:** complex numbers, intervals, and a C interface.
 
