@@ -98,6 +98,12 @@ images, which takes about ten minutes. After a change in `benchmarks/judges`, bu
 `./compare`, and `./bench` in its `best` setting, need an x86-64 processor with AVX2 and ADX, which means one of
 about 2015 or later.
 
+## Releases
+
+Raise the version in `Cargo.toml` and in the command for installing in the README. When CI has passed, push a tag with
+that version, such as `v0.1.0`. [`release.yml`](.github/workflows/release.yml) then builds the packages for Python, tests
+each one on its own platform, and drafts a release with them. Write what is new, and publish it.
+
 ## Commits
 
 - The subject has the form `area: do something`, with at most 75 characters. The body says why the change is made,

@@ -28,10 +28,14 @@ NEWER = "fast"
 
 def build(kind: str | None, folder: Path, options: argparse.Namespace) -> Path:
     """Build a wheel for one kind of processor, without the symbols that nobody needs."""
-    command = ["uvx", "maturin@1.17.1", "build", "--locked", "--strip", "-q",
+    maturin = "maturin[zig]" if options.manylinux else "maturin"
+    command = ["uvx", f"{maturin}@1.17.1", "build", "--locked", "--strip", "-q",
                f"--profile={options.profile}", f"--out={folder}"]  # fmt: skip
     if options.target:
         command.append(f"--target={options.target}")
+    if options.manylinux:
+        # Zig links against the C library of 2014, whichever one this system has.
+        command += ["--zig", "--compatibility=manylinux2014"]
     if options.target_dir:
         command.append(f"--target-dir={options.target_dir}")
     flags = {"RUSTFLAGS": FLAGS[kind]} if kind else {}
@@ -71,6 +75,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", default="release", help="how Cargo builds, such as dev")
     parser.add_argument("--target", help="another platform, by the name that Rust has for it")
+    parser.add_argument("--manylinux", action="store_true", help="run on any Linux since 2014")
     parser.add_argument("--target-dir", type=Path, help="where Cargo works")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     options = parser.parse_args()

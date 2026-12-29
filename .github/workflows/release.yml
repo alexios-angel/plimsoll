@@ -1,0 +1,70 @@
+# A tag such as v0.1.0 builds the packages for Python, tests each one on its own platform, and puts them on the page of
+# releases. Started by hand, this does everything except for the last step.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, options: --manylinux }
+          - { os: ubuntu-24.04-arm, options: --manylinux }
+          - { os: macos-15 }
+          - { os: macos-15-intel }
+          - { os: windows-2025 }
+          - { os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --no-project python tools/wheels.py ${{ matrix.options }}
+      # The package itself, not what is in this folder.
+      - run: uv run --no-project --with dist/*.whl --with numpy --with pytest pytest -q tests/test_python.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build --sdist
+      - run: uv run --no-project --with dist/*.tar.gz --with numpy --with pytest pytest -q tests/test_python.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [wheel, source]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      # It stays a draft until somebody has written what is new.
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Plimsoll ${GITHUB_REF_NAME#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
