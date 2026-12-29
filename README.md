@@ -278,17 +278,17 @@ less time than MPFR, *level* within 10%, and *close* at most 1.5 times the time.
 
 | Area | Rust | Python | Against MPFR, at best | On a small machine |
 |---|---|---|---|---|
-| Sums and differences | yes | yes | close: 1.28 | close: 1.29 |
-| Products and squares | yes | yes | close: 1.25 | close: 1.34 |
-| Quotients | yes | yes | close: 1.40 | close: 1.35 |
-| √x, 1/√x, hypotenuse | yes | yes | close: 1.28 | close: 1.33 |
-| Fused multiply-add | yes | yes | close: 1.10 | level: 1.02 |
-| Sums and dot products of lists, rounded once | yes | yes | close: 1.14 | close: 1.15 |
-| Comparisons, next number up or down | yes | yes | close: 1.15 | level: 1.04 |
-| Text to and from any base from 2 to 62 | yes | yes | faster: 0.82 | faster: 0.83 |
-| Conversions to and from doubles | yes | yes | faster: 0.61 | faster: 0.65 |
-| Whole numbers: conversions, rounding, remainders | yes | yes | close: 1.29 | close: 1.17 |
-| Conversions to and from fractions | yes | yes | close: 1.13 | level: 1.05 |
+| Sums and differences | yes | yes | close: 1.30 | close: 1.27 |
+| Products and squares | yes | yes | close: 1.27 | close: 1.37 |
+| Quotients | yes | yes | close: 1.32 | close: 1.35 |
+| √x, 1/√x, hypotenuse | yes | yes | close: 1.26 | close: 1.32 |
+| Fused multiply-add | yes | yes | close: 1.13 | level: 1.01 |
+| Sums and dot products of lists, rounded once | yes | yes | close: 1.14 | close: 1.19 |
+| Comparisons, next number up or down | yes | yes | close: 1.13 | level: 1.06 |
+| Text to and from any base from 2 to 62 | yes | yes | faster: 0.79 | faster: 0.86 |
+| Conversions to and from doubles | yes | yes | faster: 0.62 | faster: 0.65 |
+| Whole numbers: conversions, rounding, remainders | yes | yes | close: 1.20 | close: 1.30 |
+| Conversions to and from fractions | yes | yes | close: 1.12 | level: 0.97 |
 | Flags, exponent range, subnormal numbers of IEEE formats | yes | yes | – | – |
 | Constants and elementary functions: π, exp, log, powers, sin | next | next | – | – |
 | Special functions: gamma, zeta, erf, Bessel, Airy | planned | planned | – | – |
@@ -307,19 +307,19 @@ shorter. The reference is MPFR 4.2.2 with GMP 6.3.0 and its assembly code, built
 
 | Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
 |---|---|---|---|---|---|---|---|
-| a + b | 1.13 | 1.05 | **0.84** | 1.00 | **0.89** | **0.83** | **0.71** |
-| a − b | 1.09 | 1.28 | **0.74** | 1.20 | 1.16 | 1.06 | 1.20 |
-| a × b | 1.08 | 1.05 | **0.81** | 0.95 | 1.13 | **0.55** | **0.39** |
-| a² | 1.15 | 1.25 | 1.00 | **0.90** | 1.19 | **0.66** | **0.38** |
-| a ÷ b | 1.40 | 1.00 | **0.81** | 0.96 | 1.15 | **0.68** | **0.36** |
-| √a | 1.28 | 1.16 | **0.54** | **0.88** | 1.07 | 0.99 | **0.42** |
-| 1/√a | **0.41** | **0.54** | **0.67** | 1.06 | 1.07 | **0.71** | **0.41** |
-| a × b + c | **0.73** | 0.95 | **0.89** | 1.10 | **0.84** | **0.53** | **0.42** |
+| a + b | 0.99 | 1.05 | **0.84** | 1.05 | **0.90** | **0.84** | **0.71** |
+| a − b | 1.11 | 1.22 | **0.77** | 1.23 | 1.15 | 1.04 | 1.30 |
+| a × b | 1.08 | 1.03 | **0.81** | 0.95 | 1.13 | **0.56** | **0.40** |
+| a² | 1.27 | 1.26 | 0.95 | **0.89** | 1.18 | **0.67** | **0.39** |
+| a ÷ b | 1.32 | 1.01 | **0.81** | 1.00 | 1.16 | **0.69** | **0.37** |
+| √a | 1.26 | 1.15 | **0.53** | **0.88** | 1.07 | 1.03 | **0.44** |
+| 1/√a | **0.40** | **0.55** | **0.67** | 1.11 | 1.10 | **0.68** | **0.44** |
+| a × b + c | **0.75** | 0.93 | 0.94 | 1.13 | **0.83** | **0.53** | **0.40** |
 
 | Bits | 53 | 1,024 | 65,536 | 1,000,000 |
 |---|---|---|---|---|
-| to decimal text | **0.61** | **0.40** | **0.47** | **0.28** |
-| from decimal text | **0.73** | **0.82** | **0.64** | **0.46** |
+| to decimal text | **0.59** | **0.40** | **0.47** | **0.27** |
+| from decimal text | **0.73** | **0.79** | **0.67** | **0.46** |
 
 These are times of one thread on a laptop (Intel Core Ultra 9 185H) that also had other work to do. `./bench` repeats the
 measurement on your machine.
@@ -329,19 +329,19 @@ measurement on your machine.
 
 | Bits | 53 | 113 | 256 | 1,024 | 4,096 | 65,536 | 1,000,000 |
 |---|---|---|---|---|---|---|---|
-| a + b | 1.27 | 1.11 | **0.84** | **0.84** | **0.85** | **0.81** | **0.63** |
-| a − b | 1.17 | 1.25 | **0.77** | **0.88** | 0.92 | **0.87** | 1.29 |
-| a × b | 1.13 | 1.12 | **0.74** | **0.79** | 1.18 | **0.77** | **0.53** |
-| a² | 1.33 | 1.34 | 0.91 | **0.76** | 1.24 | **0.77** | **0.45** |
-| a ÷ b | 1.35 | 1.16 | **0.81** | **0.89** | 1.12 | **0.86** | **0.45** |
-| √a | 1.33 | 1.31 | **0.55** | 0.94 | 0.95 | 1.13 | **0.54** |
-| 1/√a | **0.44** | **0.58** | **0.74** | 1.07 | 1.19 | **0.85** | **0.55** |
-| a × b + c | **0.76** | **0.63** | **0.82** | **0.90** | 1.02 | **0.65** | **0.53** |
+| a + b | 1.24 | 1.16 | **0.84** | **0.81** | **0.84** | **0.81** | **0.63** |
+| a − b | 1.20 | 1.27 | **0.80** | **0.89** | 0.91 | **0.84** | 1.22 |
+| a × b | 1.10 | 1.18 | **0.74** | **0.79** | 1.23 | **0.73** | **0.46** |
+| a² | 1.37 | 1.34 | 0.91 | **0.76** | 1.29 | **0.73** | **0.38** |
+| a ÷ b | 1.35 | 1.12 | **0.80** | **0.89** | 1.14 | 0.91 | **0.49** |
+| √a | 1.32 | 1.31 | **0.56** | 0.95 | 0.96 | 1.10 | **0.66** |
+| 1/√a | **0.44** | **0.57** | **0.72** | 1.09 | 1.26 | **0.85** | **0.63** |
+| a × b + c | **0.77** | **0.61** | **0.83** | 0.91 | 1.01 | **0.67** | **0.51** |
 
 | Bits | 53 | 1,024 | 65,536 | 1,000,000 |
 |---|---|---|---|---|
-| to decimal text | **0.59** | **0.39** | **0.53** | **0.34** |
-| from decimal text | **0.72** | **0.76** | **0.83** | **0.55** |
+| to decimal text | **0.60** | **0.40** | **0.51** | **0.33** |
+| from decimal text | **0.72** | **0.76** | **0.86** | **0.54** |
 
 </details>
 
@@ -350,21 +350,21 @@ measurement on your machine.
 
 | Bits | 53 | 256 | 1,024 |
 |---|---|---|---|
-| add two lists | 1.06 | **0.78** | 1.14 |
-| multiply two lists | 1.06 | **0.62** | 0.97 |
-| sum of a list | **0.59** | **0.59** | **0.60** |
-| dot product | **0.17** | **0.30** | **0.56** |
+| add two lists | 1.05 | **0.81** | 1.14 |
+| multiply two lists | 1.06 | **0.65** | 0.97 |
+| sum of a list | **0.56** | **0.56** | **0.60** |
+| dot product | **0.17** | **0.29** | **0.58** |
 
 | Bits | 53 | 1,024 |
 |---|---|---|
-| from a double | **0.55** | **0.48** |
-| to a double | **0.61** | **0.41** |
-| from a whole number | 1.08 | 1.29 |
-| to a whole number | **0.21** | **0.29** |
-| from a fraction | **0.28** | 1.13 |
-| to a fraction | **0.52** | 0.95 |
-| round to a whole number | **0.48** | 1.16 |
-| compare | 1.15 | 1.05 |
+| from a double | **0.51** | **0.49** |
+| to a double | **0.62** | **0.60** |
+| from a whole number | 1.20 | 1.19 |
+| to a whole number | **0.20** | **0.29** |
+| from a fraction | **0.28** | 1.12 |
+| to a fraction | **0.53** | 0.92 |
+| round to a whole number | **0.51** | 1.20 |
+| compare | 1.13 | 1.02 |
 
 </details>
 
@@ -373,14 +373,14 @@ measurement on your machine.
 
 | Bits and build | 53, fast | 1,000, fast | 53, general | 1,000, general |
 |---|---|---|---|---|
-| a + b | 1.15 | 1.34 | 1.27 | 1.25 |
-| a * b | 1.08 | 1.32 | 1.20 | 1.30 |
-| a / b | 1.14 | 1.22 | 1.19 | 1.15 |
-| a < b | 1.01 | 0.93 | 0.94 | **0.87** |
-| from a float | **0.38** | **0.46** | **0.38** | **0.45** |
-| to the shortest text | **0.23** | **0.37** | **0.22** | **0.36** |
-| 100,000 doubles from NumPy | **0.33** | – | **0.29** | – |
-| 100,000 numbers to NumPy | **0.31** | – | **0.32** | – |
+| a + b | 1.27 | 1.38 | 1.23 | 1.26 |
+| a * b | 1.20 | 1.37 | 1.21 | 1.27 |
+| a / b | 1.20 | 1.13 | 1.21 | 1.14 |
+| a < b | 1.02 | **0.88** | **0.90** | **0.87** |
+| from a float | **0.38** | **0.46** | **0.43** | **0.48** |
+| to the shortest text | **0.24** | **0.38** | **0.23** | **0.36** |
+| 100,000 doubles from NumPy | **0.23** | – | **0.22** | – |
+| 100,000 numbers to NumPy | **0.34** | – | **0.27** | – |
 
 In a short sum, most of the time goes into creating and freeing a Python object, not into the arithmetic.
 
