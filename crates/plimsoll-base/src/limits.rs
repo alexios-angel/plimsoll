@@ -194,21 +194,13 @@ impl Limits {
 
     #[inline(never)]
     fn take(&self, bytes: usize, allowed: usize, taken: &Arc<AtomicUsize>) -> Result<Room> {
-        let mut now = taken.load(Ordering::Relaxed);
-        loop {
-            let Some(sum) = now.checked_add(bytes).filter(|&sum| sum <= allowed) else {
-                if !self.kept.get().is_some_and(|kept| kept.drop_oldest()) {
-                    return Err(Error::Stopped(Stop::Memory));
-                }
-                now = taken.load(Ordering::Relaxed);
-                continue;
-            };
-            match taken.compare_exchange_weak(now, sum, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => return Ok(Room(Some(Box::new(Taken { bytes, all: Arc::clone(taken) })))),
-                // Another thread was faster. Then its sum is the one to go on from.
-                Err(other) => now = other,
+        let add = |now: usize| now.checked_add(bytes).filter(|&sum| sum <= allowed);
+        while taken.fetch_update(Ordering::Relaxed, Ordering::Relaxed, add).is_err() {
+            if !self.kept.get().is_some_and(|kept| kept.drop_oldest()) {
+                return Err(Error::Stopped(Stop::Memory));
             }
         }
+        Ok(Room(Some(Box::new(Taken { bytes, all: Arc::clone(taken) }))))
     }
 
     /// An empty list with room for so many things. It counts as taken as long as it lives. If it is long, its memory
@@ -429,7 +421,7 @@ impl<T: Send> Drop for Memory<T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
-    use std::thread;
+    use std::{hint, thread};
 
     #[test]
     fn an_interrupt_stops_the_work() {
@@ -516,12 +508,26 @@ mod tests {
         assert!(copy.list::<u8>(9 * SMALLEST).is_ok());
     }
 
+    /// Two threads wait for each other before each step. Otherwise, one of them can be done before the other one starts,
+    /// and they never ask at the same moment.
     #[test]
     fn threads_that_share_a_limit_lose_no_count() {
         let limits = Limits::none().with_bytes(40_000 * SMALLEST);
-        let take = || (0..10_000).map(|_| limits.room(SMALLEST).unwrap()).collect::<Vec<_>>();
+        let steps = AtomicUsize::new(0);
+        let step = |i: usize| {
+            steps.fetch_add(1, Ordering::Relaxed);
+            for tries in 0.. {
+                if steps.load(Ordering::Relaxed) >= 2 * (i + 1) {
+                    break;
+                }
+                // Only a loop that stays awake goes on at once. But the other thread may need this processor.
+                if tries < 1000 { hint::spin_loop() } else { thread::yield_now() }
+            }
+            limits.room(SMALLEST).unwrap()
+        };
+        let take = || (0..20_000).map(step).collect::<Vec<_>>();
         let taken = thread::scope(|scope| {
-            [(); 4].map(|()| scope.spawn(take)).map(|thread| thread.join().unwrap())
+            [(); 2].map(|()| scope.spawn(take)).map(|thread| thread.join().unwrap())
         });
         assert!(limits.room(SMALLEST).is_err());
         drop(taken);

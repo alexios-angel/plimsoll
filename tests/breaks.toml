@@ -26,8 +26,8 @@ test = "plimsoll-base --lib"
 [[break]]
 why = "two threads that take memory at the same moment count it once"
 file = "crates/plimsoll-base/src/limits.rs"
-old = "taken.compare_exchange_weak(now, sum, Ordering::Relaxed, Ordering::Relaxed) {"
-new = "Ok::<usize, usize>(taken.swap(sum, Ordering::Relaxed)) {"
+old = "taken.fetch_update(Ordering::Relaxed, Ordering::Relaxed, add).is_err()"
+new = "add(taken.load(Ordering::Relaxed)).map(|sum| taken.store(sum, Ordering::Relaxed)).is_none()"
 test = "plimsoll-base --lib"
 
 [[break]]
