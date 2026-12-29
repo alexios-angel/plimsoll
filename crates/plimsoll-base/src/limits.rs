@@ -193,6 +193,7 @@ impl Limits {
     }
 
     #[inline(never)]
+    #[allow(deprecated, reason = "its new name, try_update, is not there in Rust 1.91")]
     fn take(&self, bytes: usize, allowed: usize, taken: &Arc<AtomicUsize>) -> Result<Room> {
         let add = |now: usize| now.checked_add(bytes).filter(|&sum| sum <= allowed);
         while taken.fetch_update(Ordering::Relaxed, Ordering::Relaxed, add).is_err() {
